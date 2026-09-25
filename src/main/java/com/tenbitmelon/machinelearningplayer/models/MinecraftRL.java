@@ -12,12 +12,10 @@ import org.bytedeco.pytorch.global.torch;
 
 import javax.annotation.Nullable;
 import java.io.File;
-import java.util.Arrays;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER;
 import static com.tenbitmelon.machinelearningplayer.environment.Action.OFFSET_LOOK_CHANGE;
 import static com.tenbitmelon.machinelearningplayer.environment.Action.SIZE_LOOK_CHANGE;
-import static com.tenbitmelon.machinelearningplayer.util.Utils.tensorString;
 
 public class MinecraftRL extends Module {
 

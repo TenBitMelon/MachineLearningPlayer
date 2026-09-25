@@ -13,7 +13,6 @@ import java.util.Arrays;
 
 import static com.tenbitmelon.machinelearningplayer.models.TrainingManager.zerosLikeNumEnvs;
 import static com.tenbitmelon.machinelearningplayer.models.VectorStepResult.createObservationTensor;
-import static com.tenbitmelon.machinelearningplayer.util.Utils.tensorString;
 
 public class SyncedVectorEnvironment {
 
