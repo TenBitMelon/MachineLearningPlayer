@@ -28,6 +28,7 @@ import net.minecraft.server.players.GameProfileCache;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -56,6 +57,7 @@ public class Agent extends ServerPlayer {
     final TextControl infoDisplayControl = new TextControl("Latest Info: ");
     private final ArrayList<Control> observationSectionControls = new ArrayList<>();
     private boolean ready = false;
+    private float damageBlockedThisTick;
 
     public Agent(MinecraftServer server, ServerLevel level, GameProfile gameProfile, ClientInformation clientInformation) {
         super(server, level, gameProfile, clientInformation);
@@ -228,6 +230,18 @@ public class Agent extends ServerPlayer {
     }
 
     @Override
+    public void blockingItemEffects(ServerLevel level, DamageSource damageSource, float f) {
+        super.blockingItemEffects(level, damageSource, f);
+        this.damageBlockedThisTick += f;
+    }
+
+    public float damageBlocked() {
+        float damageBlockedThisTick1 = damageBlockedThisTick;
+        damageBlockedThisTick = 0.0f;
+        return damageBlockedThisTick1;
+    }
+
+    @Override
     public ServerPlayer teleport(TeleportTransition serverLevel) {
         super.teleport(serverLevel);
         if (wonGame) {
@@ -259,5 +273,4 @@ public class Agent extends ServerPlayer {
         this.teleportTo(((CraftWorld) WORLD).getHandle(), location.x(), location.y(), location.z(), Set.of(), yRot, xRot, true);
         this.snapTo(location.x(), location.y(), location.z(), yRot, xRot);
     }
-
 }

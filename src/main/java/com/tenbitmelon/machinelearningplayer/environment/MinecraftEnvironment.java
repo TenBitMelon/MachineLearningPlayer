@@ -4,9 +4,12 @@ import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.MachineLearningPlayer;
 import com.tenbitmelon.machinelearningplayer.agent.Agent;
 import com.tenbitmelon.machinelearningplayer.agent.EntityPlayerActionPack;
+import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
@@ -20,6 +23,8 @@ import org.bukkit.enchantments.Enchantment;
 import org.bukkit.inventory.ItemStack;
 import org.bytedeco.pytorch.Tensor;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.CURRENT_MODE;
@@ -44,6 +49,7 @@ public class MinecraftEnvironment {
     private float lastKnownDistanceToTarget = 0.0f;
     private int ticksActionUse = 0;
     private int lastSlotSelected = 0;
+    private boolean arrowWasFired = false;
 
     private int[][] heightMap = new int[32][32];
 
@@ -394,6 +400,7 @@ public class MinecraftEnvironment {
         int slotChange = action.slotChange();
         agent.getInventory().setSelectedSlot(slotChange);
 
+        arrowWasFired = false;
         int attackUse = action.attackUseItem();
         if (attackUse == 2) {
             if (ticksActionUse == 0 || lastSlotSelected != slotChange) {
@@ -401,6 +408,8 @@ public class MinecraftEnvironment {
             }
             ticksActionUse++;
         } else {
+            if (slotChange == 1 && ticksActionUse >= 20) arrowWasFired = true;
+
             agent.actionPack.stop(EntityPlayerActionPack.ActionType.USE);
             ticksActionUse = 0;
             if (attackUse == 1) {
@@ -415,6 +424,11 @@ public class MinecraftEnvironment {
     public StepResult postTickStep() {
         float myHealth = agent.getHealth();
         float targetHealth = targetEntity.getHealth();
+        float healthDiff = Math.abs(targetHealth - myHealth);
+
+        DamageSource targetDamageSource = targetEntity.getLastDamageSource();
+
+        float myDamageBlocked = agent.damageBlocked();
 
         float damageTaken = lastKnownMyHealth - myHealth;
         lastKnownMyHealth = myHealth;
@@ -424,92 +438,76 @@ public class MinecraftEnvironment {
 
         float distanceTo = (float) agent.position().distanceTo(targetEntity.position());
         if (lastKnownDistanceToTarget == 0.0f) {
-            lastKnownDistanceToTarget = (float) distanceTo;
+            lastKnownDistanceToTarget = distanceTo;
         }
-        float deltaDistance = lastKnownDistanceToTarget - (float) distanceTo;
-        lastKnownDistanceToTarget = (float) distanceTo;
+        float deltaDistance = lastKnownDistanceToTarget - distanceTo;
+        lastKnownDistanceToTarget = distanceTo;
 
         boolean terminated = false;
         float reward = 0.0f;
+        RewardValues rewards = args.rewards;
 
-        reward += 0.05f * damageDealt;
-        reward += -0.05f * damageTaken;
-        reward += -0.001f; // timestep cost
+        reward += rewards.damageDealt * damageDealt;
+        reward += rewards.damageTaken - 0.08f * damageTaken;
+        // reward += -0.001f; // timestep cost
 
+        if (lastSlotSelected == 1 && ticksActionUse == 20) {
+            // The bow is fully drawn at 20 ticks, so give a reward for that
+            reward += rewards.bowFullyCharged;
+        }
+        if (arrowWasFired) {
+            reward += rewards.arrowFired;
+        }
 
-        // // Reward shooting a bow
-        // if (lastSlotSelected == 1 && ticksActionUse == 20) {
-        //     // The bow is fully drawn at 20 ticks, so give a reward for that
-        //     reward += 0.1f;
-        // }
+        reward += rewards.proximity * distanceTo;
+        reward += rewards.delta_distance * deltaDistance;
+
+        // Reward blocking damage with the shield
+        reward += rewards.damageBlocked * myDamageBlocked;
+
+        // Reward aiming at target
+        Vec3 directionToTarget = targetEntity.getEyePosition().subtract(agent.getEyePosition()).normalize();
+        float targetLooking = (float) agent.getLookAngle().dot(directionToTarget);
+        reward += rewards.lookingAtTarget * targetLooking;
+
+        // Hitting with an arrow
+        boolean hitTargetWithArrow = false;
+        if (damageDealt > 0 && targetDamageSource != null && targetDamageSource.is(DamageTypes.ARROW)) {
+            reward += rewards.hittingWithArrow;
+            hitTargetWithArrow = true;
+        }
 
         if (myHealth <= 0 && targetHealth > 0) {
             // I LOST (I died, other is still up)
-            reward += -5.0f;
+            reward += rewards.loss;
             terminated = true;
         } else if (myHealth > 0 && targetHealth <= 0) {
             // I WON (I am alive, other died)
-            reward += 5.0f;
+            reward += rewards.win;
             terminated = true;
         } else if (myHealth <= 0 && targetHealth <= 0) {
             // DRAW / DOUBLE KO (Both died in the same tick)
-            reward += -1.0f; // Penalty for dying, but not as bad as losing outright
+            reward += rewards.draw; // Penalty for dying, but not as bad as losing outright
             terminated = true;
         }
-        //
-        if (distanceTo < 3.0f) {
-            reward += 0.001f; // small reward for being close to the target
-        }
-        // if (distanceTo > 1.5f) {
-        //     reward += deltaDistance * 0.001f;
-        // }
 
         // I shouldn't be awarding because of truncation
         boolean truncated = this.currentStep > this.args.maxEnvironmentSteps;
-        //
-        // if (truncated) {
-        //     if (myHealth > targetHealth) {
-        //         // I had more health when time ran out
-        //         reward += 0.5f;
-        //     } else if (myHealth < targetHealth) {
-        //         // Opponent had more health when time ran out
-        //         reward += -0.5f;
-        //     }
-        // }
 
         Observation observation = getObservation();
-        // {
-        //     Player target = Bukkit.getPlayer("melonboy10");
-        //     if (target.getX() > posX && target.getZ() > posZ && target.getX() < posX + 32 && target.getZ() < posZ + 32) {
-        //         // Target is within this environment's chunk, so we can visualize the local height map
-        //
-        //         float yawRadians = (float) Math.toRadians(target.getYaw());
-        //
-        //         // // For loop over the local height map in the observation and spawn particles at the corresponding world coordinates with a height based on the value in the height map for debugging
-        //         // Tensor localHeightMap = observation.localHeightMap();
-        //         for (int x = 0; x < 7; x++) {
-        //             for (int z = 0; z < 7; z++) {
-        //                 float heightValue = localHeightMap[(x * 7 + z)];
-        //                 Vec3 vec = new Vec3(x - 3, 0.0, z - 3).yRot(-yawRadians);
-        //
-        //                 double worldX = target.getX() + vec.x;
-        //                 double worldY = target.getY() + heightValue * 10.0f + 1.0f; // scale back up to world coordinates
-        //                 double worldZ = target.getZ() + vec.z;
-        //                 WORLD.spawnParticle(Particle.BUBBLE, worldX, worldY, worldZ, 1, 0, 0, 0, 0, null);
-        //             }
-        //         }
-        //     }
-        // }
-        // Bubble the whole height map for debugging
-        // for (int x = 0; x < 32; x++) {
-        //     for (int z = 0; z < 32; z++) {
-        //         int blockY = heightMap[x][z];
-        //         double worldX = centerPosition.x + x - 16 + 0.5;
-        //         double worldY = blockY + 1;
-        //         double worldZ = centerPosition.z + z - 16 + 0.5;
-        //         WORLD.spawnParticle(Particle.BUBBLE, worldX, worldY, worldZ, 1, 0, 0, 0, 0, null);
-        //     }
-        // }
+
+        LoggedStatistics stats = new LoggedStatistics();
+        stats.addBowSelectedSteps(lastSlotSelected == 1);
+        stats.addBowDrawingSteps(lastSlotSelected == 1 && ticksActionUse > 0);
+        stats.addBowFullyDrawnSteps(lastSlotSelected == 1 && ticksActionUse >= 20);
+        stats.addShieldUsingSteps(lastSlotSelected == 0 && ticksActionUse > 0);
+        stats.addDamageDealt(damageDealt);
+        stats.addDamageTaken(damageTaken);
+        stats.addDamageBlocked(myDamageBlocked);
+        stats.addArrowsFired(arrowWasFired);
+        stats.addArrowsHit(hitTargetWithArrow);
+        if (terminated) stats.addHpDiffOnTerminate(healthDiff);
+        stats.addDistanceBetween(distanceTo);
 
         return new StepResult(
             observation,
@@ -518,18 +516,87 @@ public class MinecraftEnvironment {
             truncated,
             myHealth,
             targetHealth,
-            damageTaken,
-            damageDealt,
-            distanceTo,
-            lastSlotSelected == 1,
-            lastSlotSelected == 1 && ticksActionUse > 0,
-            lastSlotSelected == 1 && ticksActionUse >= 20,
-            lastSlotSelected == 0 && ticksActionUse > 0
+            stats
         );
     }
 
 
     public boolean isReady() {
         return agent != null && agent.isReady();
+    }
+
+
+    public record RewardValues(
+        float damageTaken,
+        float damageDealt,
+        float damageBlocked,
+        float bowFullyCharged,
+        float arrowFired,
+        float lookingAtTarget,
+        float hittingWithArrow,
+        float loss,
+        float win,
+        float draw,
+        float proximity,
+        float delta_distance
+    ) {
+        public RewardValues() {
+            this(
+                -0.08f,
+                0.08f,
+                0.01f,
+                0.1f,
+                0.05f,
+                0.001f,
+                0.8f,
+                -5.0f,
+                5.0f,
+                -1.0f,
+                0.0f,
+                0.0f
+            );
+        }
+
+        public RewardValues(Map<Object, Object> map) {
+            this(
+                require(map, "damageTaken"),
+                require(map, "damageDealt"),
+                require(map, "damageBlocked"),
+                require(map, "bowFullyCharged"),
+                require(map, "arrowFired"),
+                require(map, "lookingAtTarget"),
+                require(map, "hittingWithArrow"),
+                require(map, "loss"),
+                require(map, "win"),
+                require(map, "draw"),
+                require(map, "proximity"),
+                require(map, "delta_distance")
+            );
+        }
+
+        private static float require(Map<Object, ?> values, String key) {
+            Object value = values.get(key);
+            if (value instanceof Number number) {
+                return number.floatValue();
+            }
+            return Float.parseFloat(value.toString());
+        }
+
+        public Map<String, Float> toMap() {
+            Map<String, Float> values = new LinkedHashMap<>();
+            values.put("damageTaken", damageTaken);
+            values.put("damageDealt", damageDealt);
+            values.put("damageBlocked", damageBlocked);
+            values.put("bowFullyCharged", bowFullyCharged);
+            values.put("arrowFired", arrowFired);
+            values.put("lookingAtTarget", lookingAtTarget);
+            values.put("hittingWithArrow", hittingWithArrow);
+            values.put("loss", loss);
+            values.put("win", win);
+            values.put("draw", draw);
+            values.put("proximity", proximity);
+            values.put("delta_distance", delta_distance);
+            return values;
+        }
     }
 }

@@ -275,9 +275,9 @@ public class EvaluationManager {
 
         episodeReturn += reward;
         episodeLength++;
-        episodeDamageTaken += stepResult.damageTaken();
-        episodeDamageDealt += stepResult.damageDealt();
-        lastDistanceToTarget = stepResult.distanceToTarget();
+        episodeDamageTaken += stepResult.stats().damageTaken();
+        episodeDamageDealt += stepResult.stats().damageDealt();
+        lastDistanceToTarget = stepResult.stats().avgDistanceBetween() == null ? 0 : stepResult.stats().avgDistanceBetween();
 
         // Check for episode completion
         if (terminationOrTruncation > 0) {

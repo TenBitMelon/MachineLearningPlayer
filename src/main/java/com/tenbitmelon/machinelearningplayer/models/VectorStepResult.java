@@ -1,13 +1,13 @@
 package com.tenbitmelon.machinelearningplayer.models;
 
+import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import org.bytedeco.pytorch.Tensor;
 import org.bytedeco.pytorch.TensorVector;
 import org.bytedeco.pytorch.global.torch;
 
 public record VectorStepResult(Observation[] observations, float[] rewards, boolean[] terminated,
-                               boolean[] truncated, int bowSelectedSteps, int bowDrawingSteps,
-                               int bowFullyDrawnSteps, int shieldUsingSteps,
+                               boolean[] truncated, LoggedStatistics stats,
                                Tensor nextValuePreReset) implements AutoCloseable {
     // public int[] logicalOrTerminationsAndTruncations() {
     //     // stepResult.terminated() || stepResult.truncated();

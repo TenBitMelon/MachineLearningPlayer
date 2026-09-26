@@ -4,10 +4,7 @@ import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.MachineLearningPlayer;
 import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.debugger.LeakLogger;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.BooleanControl;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.ButtonControl;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.CounterControl;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
+import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.*;
 import com.tenbitmelon.machinelearningplayer.environment.Action;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import net.kyori.adventure.text.Component;
@@ -94,10 +91,7 @@ public class TrainingManager {
     private static boolean needsPostTickStep = false;
     private static int numTerminations = 0;
     private static int numTruncations = 0;
-    private static int lastBowSelectedSteps = 0;
-    private static int lastBowDrawingSteps = 0;
-    private static int lastBowFullyDrawnSteps = 0;
-    private static int lastShieldUsingSteps = 0;
+    private static LoggedStatistics loggedStats;
 
     public static void setup() {
 
@@ -106,6 +100,7 @@ public class TrainingManager {
 
         // TODO: torch.compile()
         // TODO: Use pinned memory for a lot of this
+        args.save();
 
         device = new Device("cuda:0");
         trainingLogger = new TrainingLogger(args);
@@ -286,10 +281,7 @@ public class TrainingManager {
         // Reset iteration stats
         numTerminations = 0;
         numTruncations = 0;
-        lastBowSelectedSteps = 0;
-        lastBowDrawingSteps = 0;
-        lastBowFullyDrawnSteps = 0;
-        lastShieldUsingSteps = 0;
+        loggedStats = new LoggedStatistics();
 
 
         /*
@@ -450,10 +442,7 @@ public class TrainingManager {
 
         numTerminations += stepResult.numTerminations();
         numTruncations += stepResult.numTruncations();
-        lastBowSelectedSteps += stepResult.bowSelectedSteps();
-        lastBowDrawingSteps += stepResult.bowDrawingSteps();
-        lastBowFullyDrawnSteps += stepResult.bowFullyDrawnSteps();
-        lastShieldUsingSteps += stepResult.shieldUsingSteps();
+        loggedStats.add(stepResult.stats());
 
         stepResult.close();
 
@@ -910,7 +899,7 @@ public class TrainingManager {
 
                 double clipFrac = numClipFracs > 0 ? clipFracAccum / numClipFracs : 0;
                 double iterationTime = ((System.currentTimeMillis() - iterationStartTime) / 1000.0);
-                double sps = ((args.batchSize) / iterationTime);
+                double sps = ((args.numSteps) / iterationTime);
                 double averageRewards = rewards.mean().item().toDouble();
                 double totalRewards = rewards.sum().item().toDouble();
 
@@ -936,10 +925,17 @@ public class TrainingManager {
                     numTruncations,
                     averageRewards,
                     totalRewards,
-                    lastBowSelectedSteps,
-                    lastBowDrawingSteps,
-                    lastBowFullyDrawnSteps,
-                    lastShieldUsingSteps,
+                    loggedStats.bowSelectedSteps(),
+                    loggedStats.bowDrawingSteps(),
+                    loggedStats.bowFullyDrawnSteps(),
+                    loggedStats.shieldUsingSteps(),
+                    loggedStats.damageDealt(),
+                    loggedStats.damageTaken(),
+                    loggedStats.damageBlocked(),
+                    loggedStats.arrowsFired(),
+                    loggedStats.arrowsHit(),
+                    loggedStats.avgHpDiffOnTerminate(),
+                    loggedStats.avgDistanceBetween(),
                     // hw.gpuMemUsed(),
                     // hw.gpuMemTotal(),
                     // hw.gpuUtil(),

@@ -1,6 +1,7 @@
 package com.tenbitmelon.machinelearningplayer.models;
 
 import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
+import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
 import com.tenbitmelon.machinelearningplayer.environment.MinecraftEnvironment;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import com.tenbitmelon.machinelearningplayer.environment.StepResult;
@@ -72,10 +73,7 @@ public class SyncedVectorEnvironment {
         boolean[] terminated = new boolean[numEnvs];
         boolean[] truncated = new boolean[numEnvs];
 
-        int bowSelectedSteps = 0;
-        int bowDrawingSteps = 0;
-        int bowFullyDrawnSteps = 0;
-        int shieldUsingSteps = 0;
+        LoggedStatistics stats = new LoggedStatistics();
 
         for (int i = 0; i < numEnvs; i += 2) {
 
@@ -83,19 +81,13 @@ public class SyncedVectorEnvironment {
             rewards[i] = stepResult.reward();
             terminated[i] = stepResult.terminated();
             truncated[i] = stepResult.truncated();
-            bowSelectedSteps += stepResult.bowSelected() ? 1 : 0;
-            bowDrawingSteps += stepResult.bowDrawing() ? 1 : 0;
-            bowFullyDrawnSteps += stepResult.bowFullyDrawn() ? 1 : 0;
-            shieldUsingSteps += stepResult.shieldUsing() ? 1 : 0;
+            stats.add(stepResult.stats());
 
             StepResult oppositeStepResult = environments[i + 1].postTickStep();
             rewards[i + 1] = oppositeStepResult.reward();
             terminated[i + 1] = oppositeStepResult.terminated();
             truncated[i + 1] = oppositeStepResult.truncated();
-            bowSelectedSteps += oppositeStepResult.bowSelected() ? 1 : 0;
-            bowDrawingSteps += oppositeStepResult.bowDrawing() ? 1 : 0;
-            bowFullyDrawnSteps += oppositeStepResult.bowFullyDrawn() ? 1 : 0;
-            shieldUsingSteps += oppositeStepResult.shieldUsing() ? 1 : 0;
+            stats.add(oppositeStepResult.stats());
 
             assert terminated[i] == terminated[i + 1] : "Terminated flags do not match for opposite environments";
             assert truncated[i] == truncated[i + 1] : "Truncated flags do not match for opposite environments";
@@ -128,10 +120,7 @@ public class SyncedVectorEnvironment {
             rewards,
             terminated,
             truncated,
-            bowSelectedSteps,
-            bowDrawingSteps,
-            bowFullyDrawnSteps,
-            shieldUsingSteps,
+            stats,
             nextValuePreReset
         );
     }

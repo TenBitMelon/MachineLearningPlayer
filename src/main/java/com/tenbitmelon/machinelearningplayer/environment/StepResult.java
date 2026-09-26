@@ -1,5 +1,7 @@
 package com.tenbitmelon.machinelearningplayer.environment;
 
+import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
+
 public record StepResult(
     Observation observation,
     float reward,
@@ -7,13 +9,7 @@ public record StepResult(
     boolean truncated,
     float myHealth,
     float targetHealth,
-    float damageTaken,
-    float damageDealt,
-    float distanceToTarget,
-    boolean bowSelected,
-    boolean bowDrawing,
-    boolean bowFullyDrawn,
-    boolean shieldUsing
+    LoggedStatistics stats
 ) implements AutoCloseable {
     public int logicalOrTerminationAndTruncation() {
         return (terminated || truncated) ? 1 : 0;
