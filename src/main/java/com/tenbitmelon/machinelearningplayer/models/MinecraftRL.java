@@ -12,6 +12,7 @@ import org.bytedeco.pytorch.global.torch;
 
 import javax.annotation.Nullable;
 import java.io.File;
+import java.nio.file.Path;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER;
 import static com.tenbitmelon.machinelearningplayer.environment.Action.OFFSET_LOOK_CHANGE;
@@ -35,6 +36,10 @@ public class MinecraftRL extends Module {
     final Device device;
 
     public MinecraftRL(ExperimentConfig args, Device device) {
+        this(args, device, true);
+    }
+
+    public MinecraftRL(ExperimentConfig args, Device device, boolean initializeWeights) {
         this.device = device;
         this.args = args;
         /*
@@ -66,7 +71,7 @@ public class MinecraftRL extends Module {
         FlattenImpl flatten = new FlattenImpl();
         localHeightmapConv.push_back("height_conv_flatten", flatten);
 
-        LinearImpl convLinear = createLinearLayer(observationHeightSizeIn, observationHeightSizeOut, device);
+        LinearImpl convLinear = createLinearLayer(observationHeightSizeIn, observationHeightSizeOut, device, initializeWeights);
         localHeightmapConv.push_back("height_conv_linear", convLinear);
 
         TanhImpl convTanh2 = new TanhImpl();
@@ -87,9 +92,9 @@ public class MinecraftRL extends Module {
 
         long observationSize = Observation.OBSERVATION_SPACE_SIZE - Observation.SIZE_LOCAL_HEIGHT_MAP + observationHeightSizeOut; // 16 is the output size of the local heightmap conv layers
 
-        LinearImpl networkLinear1 = createLinearLayer(observationSize, 64, device);
+        LinearImpl networkLinear1 = createLinearLayer(observationSize, 64, device, initializeWeights);
         TanhImpl networkTanh1 = new TanhImpl();
-        LinearImpl networkLinear2 = createLinearLayer(64, 64, device);
+        LinearImpl networkLinear2 = createLinearLayer(64, 64, device, initializeWeights);
         TanhImpl networkTanh2 = new TanhImpl();
 
         SequentialImpl network = new SequentialImpl();
@@ -121,14 +126,16 @@ public class MinecraftRL extends Module {
 
         int lstmSize = args.featureFlags.contains(ExperimentConfig.FeatureFlag.LSTM_SIZE_128) ? 128 : 64;
         LSTMImpl lstm = new LSTMImpl(64, lstmSize);
-        StringVector keys = lstm.named_parameters().keys();
-        for (int i = 0; i < keys.size(); i++) {
-            String name = keys.get(i).getString();
-            Tensor param = lstm.named_parameters().get(name);
-            if (name.contains("bias")) {
-                torch.constant_(param, new Scalar(0.0f));
-            } else if (name.contains("weight")) {
-                orthogonal_(param, Math.sqrt(1.0), device);
+        if (initializeWeights) {
+            StringVector keys = lstm.named_parameters().keys();
+            for (int i = 0; i < keys.size(); i++) {
+                String name = keys.get(i).getString();
+                Tensor param = lstm.named_parameters().get(name);
+                if (name.contains("bias")) {
+                    torch.constant_(param, new Scalar(0.0f));
+                } else if (name.contains("weight")) {
+                    orthogonal_(param, (float) Math.sqrt(1.0), device);
+                }
             }
         }
 
@@ -151,13 +158,13 @@ public class MinecraftRL extends Module {
                 3; // Attack & Use Item | no attack/use, attack, use
         this.actor2CategorySize = 2 + // Jump Key | no jump, jump
             2; // Slot | slot 0, slot 1
-        this.actorCategoricalSize = this.actor3CategorySize + this.actor2CategorySize + 2;
+        this.actorCategoricalSize = this.actor3CategorySize + this.actor2CategorySize;
 
-        LinearImpl actorCategorical = createLinearLayer(lstmSize, actorCategoricalSize, 0.01, device);
+        LinearImpl actorCategorical = createLinearLayer(lstmSize, actorCategoricalSize, 0.01f, device, initializeWeights);
         register_module("actor_outputs", actorCategorical);
         this.actorCategorical = actorCategorical;
 
-        LinearImpl actorContinuousMeans = createLinearLayer(lstmSize, 2, 0.01, device); // yaw mean and pitch mean
+        LinearImpl actorContinuousMeans = createLinearLayer(lstmSize, 2, 0.01f, device, initializeWeights); // yaw mean and pitch mean
         register_module("actor_continuous_means", actorContinuousMeans);
         this.actorContinuousMeans = actorContinuousMeans;
 
@@ -169,12 +176,13 @@ public class MinecraftRL extends Module {
         self.critic = layer_init(nn.Linear(64, 1), std=1)
         */
 
-        LinearImpl criticLinear = createLinearLayer(lstmSize, 1, 1.0, device);
+        LinearImpl criticLinear = createLinearLayer(lstmSize, 1, 1.0f, device, initializeWeights);
         register_module("critic", criticLinear);
         this.critic = criticLinear;
+
     }
 
-    static void orthogonal_(Tensor tensor, double std, Device device) {
+    static void orthogonal_(Tensor tensor, float std, Device device) {
         // if tensor.ndimension() < 2:
         //  raise ValueError("Only tensors with 2 or more dimensions are supported")
 
@@ -246,21 +254,35 @@ public class MinecraftRL extends Module {
         }
     }
 
-    static LinearImpl createLinearLayer(long inputsDim, long outputDims, double std, Device device) {
+    static LinearImpl createLinearLayer(long inputsDim, long outputDims, float std, Device device) {
+        return createLinearLayer(inputsDim, outputDims, std, device, true);
+    }
+
+    static LinearImpl createLinearLayer(long inputsDim, long outputDims, float std, Device device, boolean initializeWeights) {
         LinearImpl layer = new LinearImpl(inputsDim, outputDims);
 
-        orthogonal_(layer.weight(), std, device);
-        torch.constant_(layer.bias(), new Scalar(0.0f));
+        if (initializeWeights) {
+            orthogonal_(layer.weight(), std, device);
+            torch.constant_(layer.bias(), new Scalar(0.0f));
+        }
         return layer;
     }
 
     static LinearImpl createLinearLayer(long inputsDim, long outputDims, Device device) {
-        double root2 = Math.sqrt(2.0);
-        return createLinearLayer(inputsDim, outputDims, root2, device);
+        return createLinearLayer(inputsDim, outputDims, device, true);
+    }
+
+    static LinearImpl createLinearLayer(long inputsDim, long outputDims, Device device, boolean initializeWeights) {
+        float root2 = (float) Math.sqrt(2.0);
+        return createLinearLayer(inputsDim, outputDims, root2, device, initializeWeights);
     }
 
     // Tensor observation is [B, OBSERVATION_SPACE_SIZE]
     public States getStates(Tensor observationTensor, LSTMState lstmState, Tensor done) {
+        return getStates(observationTensor, lstmState, done, false);
+    }
+
+    public States getStates(Tensor observationTensor, LSTMState lstmState, Tensor done, boolean skipLstm) {
         PointerScope scope = new PointerScope();
         /*
         height = x[:, -self.local_heightmap_conv[0][0].in_channels * self.local_heightmap_conv[0][0].kernel_size[0] ** 2 :].reshape(-1, 1, 7, 7)
@@ -316,6 +338,22 @@ public class MinecraftRL extends Module {
 
         TensorVector hiddenList = torch.unbind(hidden, 0);
         TensorVector oneSubDoneList = torch.unbind(oneSubDone, 0);
+
+        if (skipLstm) {
+            Tensor repeated = hidden.expand(new long[]{seqLen, batchSize, hidden.size(2)}).reshape(
+                new long[]{seqLen * batchSize, hidden.size(2)});
+            repeated.retainReference();
+            hiddenState.retainReference();
+            cellState.retainReference();
+            LSTMState passthrough = new LSTMState(hiddenState, cellState);
+            passthrough.retainReference();
+            ones.close();
+            oneSubDone.close();
+            hiddenList.close();
+            oneSubDoneList.close();
+            scope.close();
+            return new States(repeated, passthrough);
+        }
 
         /*
         for h, d in zip(hidden, done):
@@ -415,10 +453,15 @@ public class MinecraftRL extends Module {
     }
 
     public ActionAndValue getActionAndValue(Tensor observation, LSTMState lstmState, Tensor done, @Nullable Tensor action) {
+        return getActionAndValue(observation, lstmState, done, action, false);
+    }
+
+    public ActionAndValue getActionAndValue(Tensor observation, LSTMState lstmState, Tensor done,
+                                            @Nullable Tensor action, boolean skipLstm) {
         /*
         hidden, lstm_state = self.get_states(x, lstm_state, done)
          */
-        States states = this.getStates(observation, lstmState, done);
+        States states = this.getStates(observation, lstmState, done, skipLstm);
         Tensor hidden = states.newHiddenTensor; // (seqLen * batchSize, input_size)
 
         PointerScope scope = new PointerScope();
@@ -437,7 +480,7 @@ public class MinecraftRL extends Module {
 
         Tensor action2Logits = actorOutputLogits.narrow(-1, actor3CategorySize, actor2CategorySize); // (batchSize, actor2CategorySize)
         Tensor action2LogitsShaped = action2Logits.reshape(-1, actor2CategorySize / 2, 2); // (batchSize, actor2CategorySize/2, 2)
-        Tensor action2LogitsPadded = torch.pad(action2LogitsShaped, new long[]{0, 1}, "constant", new DoubleOptional(-Double.MIN_VALUE));
+        Tensor action2LogitsPadded = torch.pad(action2LogitsShaped, new long[]{0, 1}, "constant", new DoubleOptional(-1e9f));
 
         Tensor actionLogitsCombined = torch.cat(new TensorVector(action3LogitsShaped, action2LogitsPadded), 1); // (batchSize, actor3CategorySize/3 + actor2CategorySize/2, 3)
         Categorical categoricalActionsProbs = new Categorical(actionLogitsCombined);
@@ -600,16 +643,22 @@ public class MinecraftRL extends Module {
         if (iteration == null) {
             return;
         }
-        InputArchive inputArchive = new InputArchive();
-        inputArchive.load_from("training/" + args.experimentId + "/model_files/" + iteration + ".pt");
-        LOGGER.info("Loading MinecraftRL checkpoint from iteration " + iteration);
-        this.load(inputArchive);
-        inputArchive.close();
-
+        loadCheckpoint(Path.of("training/" + args.experimentId + "/model_files/" + iteration + ".pt"));
     }
 
+    /** Load model weights from an checkpoint path. */
+    public void loadCheckpoint(Path checkpointPath) {
+        LOGGER.info("Loading MinecraftRL checkpoint from {}", checkpointPath);
+        try (InputArchive inputArchive = new InputArchive()) {
+            inputArchive.load_from(checkpointPath.toString());
+            this.load(inputArchive);
+        }
+    }
 
     public void copyParametersFrom(MinecraftRL other) {
+        if (other == this) {
+            return;
+        }
         AutogradState.get_tls_state().set_grad_mode(false);
 
         try (TensorVector parameters = this.parameters(); TensorVector otherPrams = other.parameters()) {
@@ -628,13 +677,19 @@ public class MinecraftRL extends Module {
     /**
      * Holds the state of an LSTM layer.
      * <p>
-     * hiddenState Shape (numEnvs, batchSize, hiddenSize)
-     * cellState   Shape (numEnvs, batchSize, hiddenSize)
+     * hiddenState Shape (numLstmLayers, numEnvs, hiddenSize)
+     * cellState   Shape (numLstmLayers, numEnvs, hiddenSize)
      */
     public static final class LSTMState implements AutoCloseable {
         private T_TensorTensor_T lstmState;
+        private Tensor hiddenState;
+        private Tensor cellState;
 
-        public LSTMState(T_TensorTensor_T lstmState) {this.lstmState = lstmState;}
+        public LSTMState(T_TensorTensor_T lstmState) {
+            this.lstmState = lstmState;
+            this.hiddenState = lstmState.get0();
+            this.cellState = lstmState.get1();
+        }
 
         public LSTMState(Tensor hiddenState, Tensor cellState) {
             this(new T_TensorTensor_T(hiddenState, cellState));
@@ -642,41 +697,39 @@ public class MinecraftRL extends Module {
 
         public void set(T_TensorTensor_T hNewLstmState1) {
             this.lstmState = hNewLstmState1;
+            this.hiddenState = hNewLstmState1.get0();
+            this.cellState = hNewLstmState1.get1();
         }
 
-        public Tensor hiddenState() {return lstmState.get0();}
+        public Tensor hiddenState() {return hiddenState;}
 
-        public Tensor cellState() {return lstmState.get1();}
+        public Tensor cellState() {return cellState;}
 
         public T_TensorTensor_T lstmState() {return lstmState;}
 
         @Override
         public LSTMState clone() {
-            Tensor hiddenState = this.hiddenState();
-            Tensor cellState = this.cellState();
-            Tensor clonedHidden = hiddenState.clone();
-            Tensor clonedCell = cellState.clone();
-            hiddenState.close();
-            cellState.close();
+            Tensor clonedHidden = this.hiddenState.clone();
+            Tensor clonedCell = this.cellState.clone();
             return new LSTMState(clonedHidden, clonedCell);
         }
 
         @Override
         public void close() {
-            this.lstmState.get0().close();
-            this.lstmState.get1().close();
+            this.hiddenState.close();
+            this.cellState.close();
             this.lstmState.close();
         }
 
         public void retainReference() {
-            this.lstmState.get0().retainReference();
-            this.lstmState.get1().retainReference();
+            this.hiddenState.retainReference();
+            this.cellState.retainReference();
             this.lstmState.retainReference();
         }
 
         public void copy_(LSTMState lstmState) {
-            this.hiddenState().copy_(lstmState.hiddenState());
-            this.cellState().copy_(lstmState.cellState());
+            this.hiddenState.copy_(lstmState.hiddenState());
+            this.cellState.copy_(lstmState.cellState());
         }
     }
 
@@ -686,7 +739,7 @@ public class MinecraftRL extends Module {
      * @param newHiddenTensor Shape (numEnvs, batchSize, hiddenSize)
      * @param lstmState       The LSTM state after processing the observation.
      */
-    public record States(Tensor newHiddenTensor, MinecraftRL.LSTMState lstmState) implements AutoCloseable {
+    public record States(Tensor newHiddenTensor, LSTMState lstmState) implements AutoCloseable {
         @Override
         public void close() {
             newHiddenTensor.close();
@@ -704,7 +757,7 @@ public class MinecraftRL extends Module {
      * @param lstmState     The LSTM state after processing the observation.
      */
     public record ActionAndValue(Tensor action, Tensor totalLogProbs, Tensor totalEntropy, Tensor value,
-                                 MinecraftRL.LSTMState lstmState) implements AutoCloseable {
+                                 LSTMState lstmState) implements AutoCloseable {
         @Override
         public void close() {
             action.close();

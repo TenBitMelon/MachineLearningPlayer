@@ -2,6 +2,7 @@ package com.tenbitmelon.machinelearningplayer.debugger;
 
 import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
+import org.bytedeco.javacpp.Pointer;
 import org.bytedeco.javacpp.PointerScope;
 import org.bytedeco.javacpp.tools.NativeAllocationTracer;
 import org.bytedeco.pytorch.Stat;
@@ -12,14 +13,45 @@ import org.bytedeco.pytorch.cuda.SnapshotInfo;
 import org.bytedeco.pytorch.global.torch_cuda;
 
 import java.io.*;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
-public final class LeakLogger {
+public final class LeakLogger implements AutoCloseable {
 
+    static final String[] COLUMNS = new String[]{
+        "timestamp",
+        "iteration",
+        "phase",
+        "ms_since_iter_start",
+        // --- CUDA / libtorch ---
+        "torch_allocated_bytes_current",
+        "torch_reserved_bytes_current",
+        "torch_active_bytes_current",
+        "torch_inactive_split_bytes_current",
+        "torch_requested_bytes_current",
+        "torch_allocated_bytes_after_emptycache",
+        "torch_reserved_bytes_after_emptycache",
+        // --- JavaCPP native pointers: the leak itself ---
+        "javacpp_physical_bytes",
+        "javacpp_pointer_count",
+        "javacpp_total_bytes",
+        "javacpp_max_physical_bytes",
+        // --- JVM ---
+        "java_heap_used",
+        "java_heap_committed",
+        "java_gc_time_ms",
+        // --- GPU ---
+        "gpu_mem_used_nvidia",
+        "gpu_mem_total_nvidia",
+        "gpu_util_nvidia",
+        "gpu_temp_nvidia"
+    };
+    private static final java.lang.management.GarbageCollectorMXBean[] GC_BEANS =
+        ManagementFactory.getGarbageCollectorMXBeans().toArray(new java.lang.management.GarbageCollectorMXBean[0]);
     private final ExperimentConfig args;
     private BufferedWriter writer;
     private long iterStartMs = -1L;
@@ -37,24 +69,7 @@ public final class LeakLogger {
 
         try {
             this.writer = new BufferedWriter(new FileWriter(logDir + "/leak_log.csv", false));
-            String[] columns = new String[]{
-                "timestamp",
-                "iteration",
-                "phase",
-                "ms_since_iter_start",
-                "torch_allocated_bytes_current",
-                "torch_reserved_bytes_current",
-                "torch_active_bytes_current",
-                "torch_inactive_split_bytes_current",
-                "torch_requested_bytes_current",
-                "torch_allocated_bytes_after_emptycache",
-                "torch_reserved_bytes_after_emptycache",
-                "java_heap_used",
-                "gpu_mem_used_nvidia",
-                "gpu_mem_total_nvidia",
-                "gpu_util_nvidia",
-                "gpu_temp_nvidia"
-            };
+            String[] columns = COLUMNS;
 
             writer.write(String.join(",", columns));
             writer.newLine();
@@ -62,6 +77,17 @@ public final class LeakLogger {
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    private static long totalGcTimeMs() {
+        long total = 0;
+        for (java.lang.management.GarbageCollectorMXBean bean : GC_BEANS) {
+            long t = bean.getCollectionTime();
+            if (t > 0) {
+                total += t;
+            }
+        }
+        return total;
     }
 
     public static String formatBytes(long bytes) {
@@ -260,26 +286,42 @@ public final class LeakLogger {
 
             long[] gpuSnapshot = takeGPUSnapshot ? nvidiaGPUSMISnapshot() : new long[]{-1L, -1L, -1L, -1L};
             long heapUsed = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+            long heapCommitted = Runtime.getRuntime().totalMemory();
             long ms = iterStartMs >= 0 ? System.currentTimeMillis() - iterStartMs : -1L;
 
-            String[] values = new String[]{
-                timestamp,
-                Integer.toString(iteration),
-                phase,
-                Long.toString(ms),
-                Long.toString(torchAllocatedCurrent),
-                Long.toString(torchReservedCurrent),
-                Long.toString(torchActiveCurrent),
-                Long.toString(inactiveSplit),
-                Long.toString(torchRequestedCurrent),
-                Long.toString(allocatedAfter),
-                Long.toString(reservedAfter),
-                Long.toString(heapUsed),
-                Long.toString(gpuSnapshot[0]), // gpuUsed
-                Long.toString(gpuSnapshot[1]), // gpuTotal
-                Long.toString(gpuSnapshot[2]), // gpuUtil
-                Long.toString(gpuSnapshot[3]), // gpuTemp
-            };
+            String[] values = new String[COLUMNS.length];
+            int v = 0;
+            values[v++] = timestamp;
+            values[v++] = Integer.toString(iteration);
+            values[v++] = phase;
+            values[v++] = Long.toString(ms);
+            values[v++] = Long.toString(torchAllocatedCurrent);
+            values[v++] = Long.toString(torchReservedCurrent);
+            values[v++] = Long.toString(torchActiveCurrent);
+            values[v++] = Long.toString(inactiveSplit);
+            values[v++] = Long.toString(torchRequestedCurrent);
+            values[v++] = Long.toString(allocatedAfter);
+            values[v++] = Long.toString(reservedAfter);
+            // The four JavaCPP columns. physicalBytes is what eventually hits maxPhysicalBytes and
+            // stalls the deallocator; pointerCount is the dequeue length that makes every subsequent
+            // allocation expensive; maxPhysicalBytes is recorded so the ceiling that ends the run is
+            // visible in the same row rather than only in the JVM arguments.
+            values[v++] = Long.toString(Pointer.physicalBytes());
+            values[v++] = Long.toString(Pointer.totalCount());
+            values[v++] = Long.toString(Pointer.totalBytes());
+            values[v++] = Long.toString(Pointer.maxPhysicalBytes());
+            values[v++] = Long.toString(heapUsed);
+            values[v++] = Long.toString(heapCommitted);
+            values[v++] = Long.toString(totalGcTimeMs());
+            values[v++] = Long.toString(gpuSnapshot[0]); // gpuUsed
+            values[v++] = Long.toString(gpuSnapshot[1]); // gpuTotal
+            values[v++] = Long.toString(gpuSnapshot[2]); // gpuUtil
+            values[v++] = Long.toString(gpuSnapshot[3]); // gpuTemp
+
+            if (v != COLUMNS.length) {
+                throw new IllegalStateException("LeakLogger header has " + COLUMNS.length
+                    + " columns but the probe produced " + v + " values. The CSV would be silently ragged.");
+            }
 
             try {
                 writer.write(String.join(",", values));

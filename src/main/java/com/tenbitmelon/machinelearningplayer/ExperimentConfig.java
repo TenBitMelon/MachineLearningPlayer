@@ -23,7 +23,6 @@ import java.util.UUID;
 
 public class ExperimentConfig {
 
-    public final String experimentId = UUID.randomUUID().toString();
     /**
      * The learning rate of the optimizer.
      */
@@ -78,6 +77,8 @@ public class ExperimentConfig {
      */
     @Nullable
     public final Float targetKl = 0.02f;
+    /** Identifies the directory holding this run's configuration, logs, and checkpoints. */
+    public String experimentId = UUID.randomUUID().toString();
     /**
      * The number of parallel game environments.
      */
@@ -104,12 +105,12 @@ public class ExperimentConfig {
      */
     @Nullable
     public Integer startingCheckpoint = null;
-
+    /** Checkpoint interval in iterations. */
+    public int checkpointInterval = 100;
     /**
      * Feature flags for enabling or disabling specific features in the experiment.
      */
     public Set<FeatureFlag> featureFlags = EnumSet.noneOf(FeatureFlag.class);
-
     /**
      * Reward weights for the environment
      */
@@ -145,11 +146,41 @@ public class ExperimentConfig {
             constructor.addTypeDescription(configDescription);
 
             Yaml yaml = new Yaml(constructor);
-            return yaml.load(yamlContent);
+            ExperimentConfig config = yaml.load(yamlContent);
+            if (config == null) {
+                throw new IllegalArgumentException("Configuration file was empty: " + filePath);
+            }
+            if (config.rewards == null) {
+                config.rewards = new RewardValues();
+            }
+            if (config.checkpointInterval <= 0) {
+                config.checkpointInterval = 100;
+            }
+            if (config.batchSize <= 0) {
+                config.batchSize = config.numEnvs * config.numSteps;
+            }
+            return config;
 
         } catch (IOException e) {
             throw new RuntimeException("Failed to read the configuration file: " + filePath, e);
         }
+    }
+
+    /** Copy inference settings for evaluation with a different environment count. */
+    public ExperimentConfig copyWithNumEnvs(int newNumEnvs) {
+        ExperimentConfig c = new ExperimentConfig();
+        c.experimentId = experimentId;
+        c.numEnvs = newNumEnvs;
+        c.numSteps = numSteps;
+        c.maxEnvironmentSteps = maxEnvironmentSteps;
+        c.numIterations = numIterations;
+        c.startingCheckpoint = startingCheckpoint;
+        c.checkpointInterval = checkpointInterval;
+        c.batchSize = newNumEnvs * numSteps;
+        c.featureFlags = EnumSet.copyOf(featureFlags.isEmpty()
+            ? EnumSet.noneOf(FeatureFlag.class) : featureFlags);
+        c.rewards = rewards;
+        return c;
     }
 
     public void save() {
@@ -210,6 +241,7 @@ public class ExperimentConfig {
             ", batchSize=" + batchSize +
             ", numIterations=" + numIterations +
             ", startingCheckpoint=" + startingCheckpoint +
+            ", checkpointInterval=" + checkpointInterval +
             '}';
     }
 
@@ -219,6 +251,18 @@ public class ExperimentConfig {
         LAYER_NORM,
         LEAK_PROBE,
         ALLOCATOR_SNAPSHOT,
-        MINIMAL_LOGGING
+        MINIMAL_LOGGING,
+        /** Skip the whole update loop, leaving only rollout collectio . */
+        PPO_NO_UPDATE,
+        /** Skip the per-timestep LSTM recurrence in the forward pass */
+        PPO_NO_LSTM,
+        /** Skip {@code loss.backward()}, keeping the forward pass and the loss */
+        PPO_NO_BACKWARD,
+        /** Skip {@code optimizer.step()} */
+        PPO_NO_OPTIMIZER_STEP,
+        /** Build each minibatch by slicing a buffer */
+        PPO_NO_GATHER,
+        /** Run one update epoch instead of {@code updateEpochs}. */
+        PPO_SINGLE_EPOCH
     }
 }

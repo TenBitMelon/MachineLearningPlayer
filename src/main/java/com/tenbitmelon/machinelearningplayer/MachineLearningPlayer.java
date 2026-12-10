@@ -48,7 +48,9 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
         System.setProperty("org.bytedeco.javacpp.pathsFirst", "true");
         // System.setProperty("org.bytedeco.javacpp.noPointerGC", "false");
         // System.setProperty("org.bytedeco.javacpp.maxbytes", "5G");
-        System.setProperty("org.bytedeco.javacpp.maxphysicalbytes", "16G");
+        if (System.getProperty("org.bytedeco.javacpp.maxphysicalbytes") == null) {
+            System.setProperty("org.bytedeco.javacpp.maxphysicalbytes", "16G");
+        }
 
         // System.setProperty("org.bytedeco.javacpp.logger.debug", "true");
         // System.setProperty("org.bytedeco.javacpp.logger.level", "debug");
@@ -119,8 +121,13 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
                 @Override
                 public void run() {
                     CURRENT_MODE = Mode.TRAINING;
-                    TrainingManager.setup();
                     TrainingManager.quitOnFinish = true;
+                    try {
+                        TrainingManager.setup();
+                    } catch (Throwable t) {
+                        TrainingManager.onFatalSetupError(t);
+                        return;
+                    }
 
                     new BukkitRunnable() {
                         @Override

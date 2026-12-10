@@ -11,16 +11,20 @@ import org.bytedeco.pytorch.Tensor;
 import org.bytedeco.pytorch.global.torch;
 
 import java.util.Arrays;
+import java.util.concurrent.ThreadLocalRandom;
 
 import static com.tenbitmelon.machinelearningplayer.models.TrainingManager.zerosLikeNumEnvs;
 import static com.tenbitmelon.machinelearningplayer.models.VectorStepResult.createObservationTensor;
 
 public class SyncedVectorEnvironment {
 
+    private final ExperimentConfig args;
     private final int numEnvs;
     private final MinecraftEnvironment[] environments;
+    private boolean firstReset = true;
 
     public SyncedVectorEnvironment(ExperimentConfig args) {
+        this.args = args;
         this.numEnvs = args.numEnvs;
 
         if (this.numEnvs % 2 != 0) {
@@ -47,9 +51,14 @@ public class SyncedVectorEnvironment {
     public VectorResetResult reset() {
         Observation[] observations = new Observation[numEnvs];
 
-        for (int i = 0; i < numEnvs; i++) {
-            environments[i].reset();
+        for (int i = 0; i < numEnvs; i += 2) {
+            int initialStep = firstReset
+                ? ThreadLocalRandom.current().nextInt(Math.max(1, args.maxEnvironmentSteps))
+                : 0;
+            environments[i].reset(initialStep);
+            environments[i + 1].reset(initialStep);
         }
+        firstReset = false;
         for (int i = 0; i < numEnvs; i++) {
             observations[i] = environments[i].getObservation();
         }

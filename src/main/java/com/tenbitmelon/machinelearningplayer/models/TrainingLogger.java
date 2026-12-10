@@ -9,10 +9,12 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 
-public class TrainingLogger {
+public class TrainingLogger implements AutoCloseable {
     private final BufferedWriter writer;
+    private String[] columns;
 
     public TrainingLogger(ExperimentConfig args) {
         String logDir = "training/" + args.experimentId;
@@ -37,7 +39,7 @@ public class TrainingLogger {
                 "old_approx_kl",
                 "approx_kl",
                 "clipfrac",
-                // "explained_variance",
+                "explained_variance",
                 "iteration_time",
                 "SPS",
                 "num_terminations",
@@ -72,6 +74,7 @@ public class TrainingLogger {
                 // "torch_num_alloc_retries",
                 // "torch_num_ooms",
                 "javacpp_physical_bytes",
+                "javacpp_pointer_count",
                 // "javacpp_registered_bytes",
                 // "javacpp_registered_count",
                 "java_heap_used"
@@ -79,10 +82,7 @@ public class TrainingLogger {
                 // "os_total_physical_bytes",
                 // "javacpp_deallocator_thread_alive"
             };
-
-            writer.write(String.join(",", columns));
-            writer.newLine();
-            writer.flush();
+            this.columns = columns;
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
@@ -96,6 +96,20 @@ public class TrainingLogger {
         return value != null ? formatDouble(value) : "";
     }
 
+    public void appendColumns(String[] newColumns) {
+        if (newColumns == null || newColumns.length == 0) {
+            return;
+        }
+        String[] merged = new String[columns.length + newColumns.length];
+        System.arraycopy(columns, 0, merged, 0, columns.length);
+        System.arraycopy(newColumns, 0, merged, columns.length, newColumns.length);
+        this.columns = merged;
+    }
+
+    public String[] columns() {
+        return columns.clone();
+    }
+
     public void logStep(
         long iteration,
         double learningRate,
@@ -105,7 +119,7 @@ public class TrainingLogger {
         Double oldApproxKl,
         Double approxKl,
         double clipfrac,
-        // double explainedVariance,
+        double explainedVariance,
         double iterationTime,
         double sps,
         int numTerminations,
@@ -140,6 +154,7 @@ public class TrainingLogger {
         // long torchNumAllocRetries,
         // long torchNumOoms,
         long javaCPPPhysicalBytes,
+        long javaCPPPointerCount,
         // long javaCppRegisteredBytes,
         // long javaCppRegisteredCount,
         long javaHeapUsed
@@ -158,7 +173,7 @@ public class TrainingLogger {
             formatNullableDouble(oldApproxKl),
             formatNullableDouble(approxKl),
             formatDouble(clipfrac),
-            // formatDouble(explainedVariance),
+            formatDouble(explainedVariance),
             formatDouble(iterationTime),
             formatDouble(sps),
             Integer.toString(numTerminations),
@@ -176,29 +191,12 @@ public class TrainingLogger {
             String.valueOf(arrowsHit),
             String.valueOf(avgHpDiffOnTerminate),
             String.valueOf(avgDistBetween),
-            // Long.toString(gpuMemUsedNvidia),
-            // Long.toString(gpuMemTotalNvidia),
-            // Integer.toString(gpuUtilNvidia),
-            // Integer.toString(gpuTempNvidia),
             Long.toString(torchAllocatedBytesCurrent),
-            // Long.toString(torchAllocatedBytesPeak),
             Long.toString(torchReservedBytesCurrent),
-            // Long.toString(torchReservedBytesPeak),
             Long.toString(torchActiveBytesCurrent),
-            // Long.toString(torchActiveBytesPeak),
-            // Long.toString(torchInactiveSplitBytesCurrent),
-            // Long.toString(torchInactiveSplitBytesPeak),
-            // Long.toString(torchRequestedBytesCurrent),
-            // Long.toString(torchRequestedBytesPeak),
-            // Long.toString(torchNumAllocRetries),
-            // Long.toString(torchNumOoms),
             Long.toString(javaCPPPhysicalBytes),
-            // Long.toString(javaCppRegisteredBytes),
-            // Long.toString(javaCppRegisteredCount),
-            Long.toString(javaHeapUsed),
-            // Long.toString(osAvailablePhysicalBytes),
-            // Long.toString(osTotalPhysicalBytes),
-            // javaCppDeallocatorThreadAlive ? "1" : "0"
+            Long.toString(javaCPPPointerCount),
+            Long.toString(javaHeapUsed)
         };
         writer.write(String.join(",", values));
         writer.newLine();

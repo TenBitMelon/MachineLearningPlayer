@@ -34,19 +34,6 @@ public class TrainingManager {
     /** Shape: [numEnvs] */
     public static Tensor onesLikeNumEnvs;
     public static ExperimentConfig args = new ExperimentConfig();
-    // Pre computes:
-    private static final Scalar SCALAR_GAMMA = new Scalar(args.gamma);
-    private static final Scalar SCALAR_GAMMA_GAE_LAMBDA = new Scalar(args.gamma * args.gaeLambda);
-    private static final Scalar SCALAR_NUM_ENVS = new Scalar(args.numEnvs);
-    private static final Scalar SCALAR_BATCH_SIZE = new Scalar(args.batchSize);
-    private static final Scalar SCALAR_CLIP_COEF = new Scalar(args.clipCoef);
-    private static final ScalarOptional SCALAR_1_SUB_CLIP_COEF = new ScalarOptional(new Scalar(1.0 - args.clipCoef));
-    private static final ScalarOptional SCALAR_1_ADD_CLIP_COEF = new ScalarOptional(new Scalar(1.0 + args.clipCoef));
-    private static final ScalarOptional SCALAR_NEG_CLIP_COEF = new ScalarOptional(new Scalar(-args.clipCoef));
-    private static final ScalarOptional SCALAR_OPT_CLIP_COEF = new ScalarOptional(new Scalar(args.clipCoef));
-    //
-    private static final Scalar SCALAR_ENT_COEF = new Scalar(args.entCoef);
-    private static final Scalar SCALAR_VF_COEF = new Scalar(args.vfCoef);
     public static boolean quitOnFinish = false;
     static SyncedVectorEnvironment environment;
     static MinecraftRL model;
@@ -61,6 +48,20 @@ public class TrainingManager {
     static TrainingLogger trainingLogger;
     static LeakLogger leakLogger;
     static TensorVector modelParameters;
+    // Pre computes:
+    private static Scalar SCALAR_GAMMA = new Scalar(0.99f);
+    private static Scalar SCALAR_GAMMA_GAE_LAMBDA = new Scalar(0.99f * 0.95f);
+    private static Scalar SCALAR_NUM_ENVS = new Scalar(32);
+    private static Scalar SCALAR_BATCH_SIZE = new Scalar(32 * 200);
+    private static Scalar SCALAR_CLIP_COEF = new Scalar(0.2f);
+    private static ScalarOptional SCALAR_1_SUB_CLIP_COEF = new ScalarOptional(new Scalar(1.0 - 0.2f));
+    private static ScalarOptional SCALAR_1_ADD_CLIP_COEF = new ScalarOptional(new Scalar(1.0 + 0.2f));
+    private static ScalarOptional SCALAR_NEG_CLIP_COEF = new ScalarOptional(new Scalar(-0.2f));
+    private static ScalarOptional SCALAR_OPT_CLIP_COEF = new ScalarOptional(new Scalar(0.2f));
+    //
+    private static Scalar SCALAR_ENT_COEF = new Scalar(0.01f);
+    private static Scalar SCALAR_VF_COEF = new Scalar(0.5f);
+    private static boolean scalarsInitialized = false;
     /** Shape: [numEnvs, Observation.OBSERVATION_SPACE_SIZE] */
     private static Tensor nextObs;
     /** Shape: [numSteps, numEnvs, Observation.OBSERVATION_SPACE_SIZE] */
@@ -71,6 +72,8 @@ public class TrainingManager {
     private static Tensor logprobs;
     /** Shape: [numSteps, numEnvs] */
     private static Tensor rewards;
+    /** Shape: [numSteps, numEnvs] */
+    private static Tensor dones;
     /** Shape: [numSteps, numEnvs] */
     private static Tensor terminations;
     /** Shape: [numSteps, numEnvs] */
@@ -85,6 +88,8 @@ public class TrainingManager {
     private static Tensor nextTruncation;
     /** Shape: [numEnvs] */
     private static Tensor nextValuePreReset;
+    /** Shape: [numEnvs] */
+    private static Tensor nextDone;
     /** Shape: [numSteps, numEnvs] */
     private static Tensor advantages;
     private static boolean runningInnerLoop = false;
@@ -93,14 +98,16 @@ public class TrainingManager {
     private static int numTruncations = 0;
     private static LoggedStatistics loggedStats;
 
+
     public static void setup() {
 
         // TODO: torch.cuda.amp.autocast for mixed precision training
         // TODO: gradient scaling
 
-        // TODO: torch.compile()
         // TODO: Use pinned memory for a lot of this
         args.save();
+
+        initScalars(args);
 
         device = new Device("cuda:0");
         trainingLogger = new TrainingLogger(args);
@@ -110,7 +117,6 @@ public class TrainingManager {
         model.loadCheckpoint(args.startingCheckpoint);
         model.to(device, false);
         modelParameters = model.parameters();
-
         environment = new SyncedVectorEnvironment(args);
 
         adamOptions = new AdamOptions(args.learningRate);
@@ -122,6 +128,7 @@ public class TrainingManager {
         actions = torch.zeros(new long[]{args.numSteps, args.numEnvs, Action.ACTION_SPACE_SIZE}, deviceTensorOptions);
         logprobs = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         rewards = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
+        dones = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         terminations = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         valuesPreReset = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         truncations = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
@@ -133,7 +140,7 @@ public class TrainingManager {
             torch.zeros(new long[]{model.getLSTMLayers(), args.numEnvs, model.getLSTMHiddenSize()}, deviceTensorOptions),
             torch.zeros(new long[]{model.getLSTMLayers(), args.numEnvs, model.getLSTMHiddenSize()}, deviceTensorOptions));
         nextValuePreReset = torch.zeros(new long[]{args.numEnvs}, deviceTensorOptions);
-
+        nextDone = torch.zeros(new long[]{args.numEnvs}, deviceTensorOptions);
 
         // Allocate some stuff ahead of time
         advantages = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
@@ -162,7 +169,6 @@ public class TrainingManager {
         Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Batch Size"), () -> args.batchSize));
         Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Num Mini Batch"), () -> args.numMinibatches));
 
-
         CUDAAllocator allocator = torch_cuda.getAllocator();
         DeviceStats deviceStats = torch_cuda.getAllocator().getDeviceStats(device.index());
 
@@ -187,6 +193,10 @@ public class TrainingManager {
             leakLogger.close();
         if (trainingLogger != null)
             trainingLogger.close();
+        if (nextDone != null) {
+            nextDone.close();
+            nextDone = null;
+        }
         if (nextObs != null) {
             nextObs.close();
             nextObs = null;
@@ -207,6 +217,38 @@ public class TrainingManager {
             nextLstmState.close();
             nextLstmState = null;
         }
+    }
+
+
+    private static void initScalars(ExperimentConfig config) {
+        closeScalars();
+        SCALAR_GAMMA = new Scalar(config.gamma);
+        SCALAR_GAMMA_GAE_LAMBDA = new Scalar(config.gamma * config.gaeLambda);
+        SCALAR_NUM_ENVS = new Scalar(config.numEnvs);
+        SCALAR_BATCH_SIZE = new Scalar(config.batchSize);
+        SCALAR_CLIP_COEF = new Scalar(config.clipCoef);
+        SCALAR_1_SUB_CLIP_COEF = new ScalarOptional(new Scalar(1.0 - config.clipCoef));
+        SCALAR_1_ADD_CLIP_COEF = new ScalarOptional(new Scalar(1.0 + config.clipCoef));
+        SCALAR_NEG_CLIP_COEF = new ScalarOptional(new Scalar(-config.clipCoef));
+        SCALAR_OPT_CLIP_COEF = new ScalarOptional(new Scalar(config.clipCoef));
+        SCALAR_ENT_COEF = new Scalar(config.entCoef);
+        SCALAR_VF_COEF = new Scalar(config.vfCoef);
+        scalarsInitialized = true;
+    }
+
+    private static void closeScalars() {
+        SCALAR_GAMMA.close();
+        SCALAR_GAMMA_GAE_LAMBDA.close();
+        SCALAR_NUM_ENVS.close();
+        SCALAR_BATCH_SIZE.close();
+        SCALAR_CLIP_COEF.close();
+        SCALAR_1_SUB_CLIP_COEF.close();
+        SCALAR_1_ADD_CLIP_COEF.close();
+        SCALAR_NEG_CLIP_COEF.close();
+        SCALAR_OPT_CLIP_COEF.close();
+        SCALAR_ENT_COEF.close();
+        SCALAR_VF_COEF.close();
+        scalarsInitialized = false;
     }
 
     // Placeholder for future implementation
@@ -260,11 +302,37 @@ public class TrainingManager {
             LOGGER.error("Exception during training step at iteration {}, step {}: {}", iteration, step, e.getMessage());
             e.printStackTrace();
             runTraining = false;
+            if (!quitOnFinish) {
+                LOGGER.error("Training has been paused at iteration {}, step {}. Use /ml run to resume, "
+                    + "or restart the server.", iteration, step);
+                return;
+            }
+            LOGGER.error("Training aborted at iteration {}, step {} ({}: {}). This was a headless run, "
+                    + "so the server is shutting down rather than idling with training halted.",
+                iteration, step, e.getClass().getSimpleName(), e.getMessage(), e);
+            shutdown();
+            Bukkit.getServer().shutdown();
         }
     }
 
+
+    public static void onFatalSetupError(Throwable t) {
+        LOGGER.error("Training setup failed ({}: {}).", t.getClass().getSimpleName(), t.getMessage(), t);
+        shutdown();
+        if (quitOnFinish) {
+            Bukkit.getServer().shutdown();
+        } else {
+            LOGGER.error("Training never started. Fix the problem above and restart the server.");
+        }
+    }
+
+
     public static void epochSetup() {
         logText = "Epoch Setup...";
+        if (!scalarsInitialized) {
+            throw new IllegalStateException(
+                "TrainingManager precomputed scalars are not initialized. setup() must be called with the ExperimentConfig that will actually be used before any training step runs.");
+        }
 
         iterationStartTime = System.currentTimeMillis();
 
@@ -277,13 +345,10 @@ public class TrainingManager {
         }
 
         leakLogger.iterStart(iteration);
-
         // Reset iteration stats
         numTerminations = 0;
         numTruncations = 0;
         loggedStats = new LoggedStatistics();
-
-
         /*
         initial_lstm_state = (next_lstm_state[0].clone(), next_lstm_state[1].clone())
          */
@@ -335,6 +400,9 @@ public class TrainingManager {
         try (Tensor doneSlice = truncations.get(step)) {
             doneSlice.copy_(nextTruncation);
         }
+        try (Tensor doneSlice = dones.get(step)) {
+            doneSlice.copy_(nextDone);
+        }
         try (Tensor valueSlice = valuesPreReset.get(step)) {
             valueSlice.copy_(nextValuePreReset);
         }
@@ -350,7 +418,7 @@ public class TrainingManager {
 
         // with torch.no_grad():
         NoGradGuard noGrad = new NoGradGuard();
-        MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextLstmState, nextTermination);
+        MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextLstmState, nextDone);
         nextLstmState.copy_(actionResult.lstmState());
 
         try (Tensor slice = values.get(step)) {
@@ -430,6 +498,11 @@ public class TrainingManager {
         nextTruncation = torch.tensor(stepResult.truncatedInt(), tensorOptions);
         nextTruncation.retainReference();
 
+        nextDone.close();
+        nextDone = torch.tensor(stepResult.logicalOrTerminationsAndTruncations(), tensorOptions);
+        nextDone.retainReference();
+
+
         Tensor stepRewards = torch.tensor(stepResult.rewards(), tensorOptions); // (numEnvs,)
         try (Tensor rewardSlice = rewards.get(step)) {
             rewardSlice.copy_(stepRewards);
@@ -445,8 +518,6 @@ public class TrainingManager {
         loggedStats.add(stepResult.stats());
 
         stepResult.close();
-
-        // TODO: Handle logging of episodic returns and lengths
 
         scope.close();
 
@@ -473,7 +544,7 @@ public class TrainingManager {
         advantages = torch.zeros_like(rewards).to(device)
          */
 
-        Tensor nextValueRaw = model.getValue(nextObs, nextLstmState, nextTermination);
+        Tensor nextValueRaw = model.getValue(nextObs, nextLstmState, nextDone);
         Tensor nextValue = nextValueRaw.reshape(-1); // (numEnvs, 1) -> (numEnvs,)
         nextValueRaw.close();
         advantages.zero_();
@@ -574,7 +645,7 @@ public class TrainingManager {
         /// [numSteps*numEnvs, action_space]
         Tensor bActions = actions.reshape(-1, Action.ACTION_SPACE_SIZE); // (numSteps, numEnvs, ACTION_SPACE_SIZE) -> (numSteps*numEnvs, ACTION_SPACE_SIZE)
         /// [numSteps*numEnvs]
-        Tensor bDones = terminations.reshape(-1); // (numSteps, numEnvs) -> (numSteps*numEnvs,)
+        Tensor bDones = dones.reshape(-1); // (numSteps, numEnvs) -> (numSteps*numEnvs,)
         /// [numSteps*numEnvs]
         Tensor bAdvantages = advantages.reshape(-1); // (numSteps, numEnvs) -> (numSteps*numEnvs,)
         /// [numSteps*numEnvs]
@@ -587,16 +658,12 @@ public class TrainingManager {
         assert args.num_envs % args.num_minibatches == 0
         */
 
-        assert args.numEnvs % args.numMinibatches == 0 : "Number of environments must be divisible by number of minibatches.";
-
-        /*
-        envsperbatch = args.num_envs // args.num_minibatches
-        envinds = np.arange(args.num_envs)
-        flatinds = np.arange(args.batch_size).reshape(args.num_steps, args.num_envs)
-         */
-
+        if (args.numEnvs % args.numMinibatches != 0) {
+            throw new IllegalStateException("numEnvs must be divisible by numMinibatches");
+        }
         int envsPerBatch = args.numEnvs / args.numMinibatches;
-        Tensor envinds = torch.arange(SCALAR_NUM_ENVS, new TensorOptions(device)); // Shape: [numEnvs]
+        Tensor envinds = torch.arange(SCALAR_NUM_ENVS, new TensorOptions(device));
+        envinds.retainReference();
         Tensor flatinds = torch.arange(SCALAR_BATCH_SIZE, new TensorOptions(device)).reshape(args.numSteps, args.numEnvs); // (numSteps*numEnvs,) -> (numSteps, numEnvs)
 
         leakLogger.afterGae(iteration);
@@ -617,7 +684,27 @@ public class TrainingManager {
 
         double approxKl = 0;
 
-        for (int epoch = 0; epoch < args.updateEpochs; epoch++) {
+        final boolean noLstm = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_LSTM);
+        final boolean noBackward = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_BACKWARD);
+        final boolean noOptimizerStep =
+            args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_OPTIMIZER_STEP);
+        final boolean noGather = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_GATHER);
+        final int bisectUpdateEpochs =
+            args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_SINGLE_EPOCH) ? 1 : args.updateEpochs;
+        final boolean noUpdate = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_UPDATE);
+        if (noUpdate) {
+            TensorOptions zeroOpts = new TensorOptions(device);
+            oldApproxKlTensor = torch.zeros(new long[]{1}, zeroOpts);
+            vLossTensor = torch.zeros(new long[]{1}, zeroOpts);
+            pgLossTensor = torch.zeros(new long[]{1}, zeroOpts);
+            entropyLossTensor = torch.zeros(new long[]{1}, zeroOpts);
+            LOGGER.warn("PPO_NO_UPDATE is set: skipping the entire update loop. The policy will not train and the loss columns are meaningless. This arm exists only to measure how much of the native memory growth comes from the update rather than from collection.");
+        } else if (noLstm || noBackward || noOptimizerStep || noGather || bisectUpdateEpochs != args.updateEpochs) {
+            LOGGER.warn("PPO bisection arm active: noLstm={} noBackward={} noOptimizerStep={} noGather={} epochs={} (normally {}). The policy will not train correctly and the loss columns are meaningless; this run exists only to attribute native memory growth.",
+                noLstm, noBackward, noOptimizerStep, noGather, bisectUpdateEpochs, args.updateEpochs);
+        }
+
+        for (int epoch = 0; !noUpdate && epoch < bisectUpdateEpochs; epoch++) {
             PointerScope epochScope = new PointerScope();
 
             /*
@@ -625,7 +712,7 @@ public class TrainingManager {
              */
             Tensor randperm = torch.randperm(args.numEnvs, new TensorOptions(device));
             Tensor oldEnvIds = envinds;
-            envinds = envinds.index_select(0, randperm); // (numEnvs,) -> (numEnvs,)
+            envinds = envinds.index_select(0, randperm); // (args.numEnvs,) -> (args.numEnvs,)
             envinds.retainReference();
             oldEnvIds.close();
             randperm.close();
@@ -658,15 +745,34 @@ public class TrainingManager {
 
                 Tensor lstmStateHidden = initialLSTMState.hiddenState().index_select(1, mbenvinds); // (1, numEnvs, hidden_size) -> (1, envsPerBatch, hidden_size)
                 Tensor lstmStateCell = initialLSTMState.cellState().index_select(1, mbenvinds); // (1, numEnvs, hidden_size) -> (1, envsPerBatch, hidden_size)
+                Tensor mbObs;
+                Tensor mbDones;
+                Tensor mbActions;
+                if (noGather) {
+                    int rowOffset = start * args.numSteps;
+                    mbObs = bObs.narrow(0, rowOffset, (long) envsPerBatch * args.numSteps);
+                    mbDones = bDones.narrow(0, rowOffset, (long) envsPerBatch * args.numSteps);
+                    mbActions = bActions.narrow(0, rowOffset, (long) envsPerBatch * args.numSteps);
+                } else {
+                    mbObs = bObs.index_select(0, mb_inds);
+                    mbDones = bDones.index_select(0, mb_inds);
+                    mbActions = bActions.index_select(0, mb_inds);
+                }
 
                 MinecraftRL.ActionAndValue actionAndValueResult = model.getActionAndValue(
-                    bObs.index_select(0, mb_inds), // (numSteps*numEnvs, OBSERVATION_SPACE_SIZE) -> (batchSize, OBSERVATION_SPACE_SIZE)
+                    mbObs, // (numSteps*numEnvs, OBSERVATION_SPACE_SIZE) -> (batchSize, OBSERVATION_SPACE_SIZE)
                     new MinecraftRL.LSTMState(lstmStateHidden, lstmStateCell),
-                    bDones.index_select(0, mb_inds), // (numSteps*numEnvs,) -> (batchSize,)
-                    bActions.index_select(0, mb_inds) // (numSteps*numEnvs, ACTION_SPACE_SIZE) -> (batchSize, ACTION_SPACE_SIZE)
+                    mbDones, // (numSteps*numEnvs,) -> (batchSize,)
+                    mbActions, // (numSteps*numEnvs, ACTION_SPACE_SIZE) -> (batchSize, ACTION_SPACE_SIZE)
+                    noLstm
                 );
                 lstmStateHidden.close();
                 lstmStateCell.close();
+                if (noGather) {
+                    mbObs.close();
+                    mbDones.close();
+                    mbActions.close();
+                }
 
                 /*
                 logratio = newlogprob - b_logprobs[mb_inds]
@@ -824,9 +930,13 @@ public class TrainingManager {
                 */
 
                 optimizer.zero_grad();
-                loss.backward();
+                if (!noBackward) {
+                    loss.backward();
+                }
                 torch.clip_grad_norm_(modelParameters, args.maxGradNorm);
-                optimizer.step();
+                if (!noOptimizerStep) {
+                    optimizer.step();
+                }
 
                 actionAndValueResult.close();
                 mbenvinds.close();
@@ -876,6 +986,33 @@ public class TrainingManager {
             leakLogger.afterEpochs(iteration);
             leakLogger.snapshotDump(iteration);
 
+            /*
+            y_pred, y_true = b_values.cpu().numpy(), b_returns.cpu().numpy()
+            var_y = np.var(y_true)
+            explained_var = np.nan if var_y == 0 else 1 - np.var(y_true - y_pred) / var_y
+             */
+
+            Tensor yPred = bValues.cpu();
+            Tensor yTrue = bReturns.cpu();
+            double varY = yTrue.var().item().toDouble();
+            double explainedVar;
+            if (varY == 0) {
+                explainedVar = Double.NaN;
+            } else {
+                Scalar scalar = new Scalar(varY);
+                Tensor sub = yTrue.sub(yPred);
+                Tensor var = sub.var();
+                Tensor div = var.div(scalar);
+                Scalar item = div.item();
+                explainedVar = 1.0 - item.toDouble();
+
+                scalar.close();
+                sub.close();
+                var.close();
+                div.close();
+                item.close();
+            }
+
             try (PointerScope scopeLogger = new PointerScope()) {
                 Scalar oldApproxKlScalar = oldApproxKlTensor.item();
                 double oldApproxKl = oldApproxKlScalar.toDouble();
@@ -918,7 +1055,7 @@ public class TrainingManager {
                     oldApproxKl,
                     approxKl,
                     clipFrac,
-                    // 0,
+                    explainedVar,
                     iterationTime,
                     sps,
                     numTerminations,
@@ -936,39 +1073,22 @@ public class TrainingManager {
                     loggedStats.arrowsHit(),
                     loggedStats.avgHpDiffOnTerminate(),
                     loggedStats.avgDistanceBetween(),
-                    // hw.gpuMemUsed(),
-                    // hw.gpuMemTotal(),
-                    // hw.gpuUtil(),
-                    // hw.gpuTemp(),
                     allocatedBytes.current(),
-                    // hw.torchAllocatedBytesPeak(),
                     reservedBytes.current(),
-                    // hw.torchReservedBytesPeak(),
                     activeBytes.current(),
-                    // hw.torchActiveBytesPeak(),
-                    // hw.torchInactiveSplitBytesCurrent(),
-                    // hw.torchInactiveSplitBytesPeak(),
-                    // hw.torchRequestedBytesCurrent(),
-                    // hw.torchRequestedBytesPeak(),
-                    // hw.torchNumAllocRetries(),
-                    // hw.torchNumOoms(),
                     Pointer.physicalBytes(),
-                    // hw.javaCppRegisteredBytes(),
-                    // hw.javaCppRegisteredCount(),
+                    Pointer.totalCount(),
                     heapUsed
-                    // hw.osAvailablePhysicalBytes(),
-                    // hw.osTotalPhysicalBytes(),
-                    // hw.javaCppDeallocatorThreadAlive()
                 );
             } catch (Exception e) {
                 LOGGER.error("Failed to log training metrics: {}", e.getMessage());
             }
         }
 
-        oldApproxKlTensor.close();
-        vLossTensor.close();
-        pgLossTensor.close();
-        entropyLossTensor.close();
+        if (oldApproxKlTensor != null) oldApproxKlTensor.close();
+        if (vLossTensor != null) vLossTensor.close();
+        if (pgLossTensor != null) pgLossTensor.close();
+        if (entropyLossTensor != null) entropyLossTensor.close();
         clipFracTensor.close();
         nextValue.close();
         lastGAELam.close();
@@ -996,7 +1116,7 @@ public class TrainingManager {
 
         iteration++;
 
-        if (iteration % 100 == 0) {
+        if (args.checkpointInterval > 0 && iteration % args.checkpointInterval == 0) {
             model.saveCheckpoint(iteration);
         }
 
@@ -1004,6 +1124,7 @@ public class TrainingManager {
             LOGGER.info("Cleaning up native memory...");
             System.gc();
             Pointer.deallocateReferences();
+            torch_cuda.getAllocator().emptyCache();
         }
     }
 

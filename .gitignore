@@ -90,3 +90,4 @@ libtorch/
 
 # Local jars
 libs/
+training/

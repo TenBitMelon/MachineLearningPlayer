@@ -56,10 +56,9 @@ To run or build this, you need a specific environment:
 The `build.gradle.kts` is currently configured to look for specific versions (e.g., `pytorch-2.7.1-1.5.12-SNAPSHOT`)
 which do not exist anymore.
 
-1. **JavaCPP Dependencies:** If the snapshot versions listed in `build.gradle.kts` are no longer available on Sonatype
-   Snapshots, you need to:
-    * Update the versions to the latest available snapshots.
-    * Verify that all the required native libraries (e.g., CUDA, OpenBLAS) are compatible with each other.
+1. **JavaCPP Dependencies:** PyTorch, CUDA, OpenBLAS, and MKL resolve exclusively from the archived JARs in `libs/`.
+   Keep the exact filenames listed in `build.gradle.kts`; the original timestamped snapshots are no longer available
+   from Sonatype.
 
 2. **Shadow Jar:** The build uses the Shadow plugin to bundle dependencies.
    ```bash

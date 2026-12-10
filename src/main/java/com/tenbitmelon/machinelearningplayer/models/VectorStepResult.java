@@ -9,15 +9,6 @@ import org.bytedeco.pytorch.global.torch;
 public record VectorStepResult(Observation[] observations, float[] rewards, boolean[] terminated,
                                boolean[] truncated, LoggedStatistics stats,
                                Tensor nextValuePreReset) implements AutoCloseable {
-    // public int[] logicalOrTerminationsAndTruncations() {
-    //     // stepResult.terminated() || stepResult.truncated();
-    //     int[] ors = new int[terminated.length];
-    //     for (int i = 0; i < terminated.length; i++) {
-    //         ors[i] = terminated[i] || truncated[i] ? 1 : 0;
-    //     }
-    //     return ors;
-    // }
-
     static Tensor createObservationTensor(Observation[] observations) {
         TensorVector tensorVector = new TensorVector();
         for (Observation observation : observations) {
@@ -27,6 +18,15 @@ public record VectorStepResult(Observation[] observations, float[] rewards, bool
         Tensor stack = torch.stack(tensorVector, 0);  // (OBSERVATION_SPACE_SIZE,) x N -> (N, OBSERVATION_SPACE_SIZE)
         tensorVector.close();
         return stack;
+    }
+
+    public int[] logicalOrTerminationsAndTruncations() {
+        // stepResult.terminated() || stepResult.truncated();
+        int[] ors = new int[terminated.length];
+        for (int i = 0; i < terminated.length; i++) {
+            ors[i] = terminated[i] || truncated[i] ? 1 : 0;
+        }
+        return ors;
     }
 
     public Tensor observationsTensor() {

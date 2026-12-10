@@ -104,7 +104,7 @@ public class MachineLearningCommand {
                     })
                     .then(Commands.literal("eval")
                         .executes(ctx -> {
-                            EvaluationManager.setup();
+                            EvaluationManager.setup(TrainingManager.args);
                             CURRENT_MODE = MachineLearningPlayer.Mode.EVALUATION;
                             return Command.SINGLE_SUCCESS;
                         }))
@@ -191,7 +191,9 @@ public class MachineLearningCommand {
     }
 
     public static LiteralArgumentBuilder<CommandSourceStack> args() {
-        ExperimentConfig config = new ExperimentConfig(); // TODO: Remove command
+        ExperimentConfig config = TrainingManager.args != null
+            ? TrainingManager.args
+            : new ExperimentConfig();
         return Commands.literal("args").executes(ctx -> {
                 CommandSender sender = ctx.getSource().getSender();
                 sender.sendPlainMessage("=== Arguments:");
@@ -212,6 +214,8 @@ public class MachineLearningCommand {
                 sender.sendPlainMessage("Number of Steps: " + config.numSteps);
                 sender.sendPlainMessage("Batch Size: " + config.batchSize);
                 sender.sendPlainMessage("Number of Iterations: " + config.numIterations);
+                sender.sendPlainMessage("Checkpoint Interval: " + config.checkpointInterval);
+                sender.sendPlainMessage("Experiment Id: " + config.experimentId);
                 return Command.SINGLE_SUCCESS;
             })
             .then(Commands.literal("learningRate").executes(ctx -> {

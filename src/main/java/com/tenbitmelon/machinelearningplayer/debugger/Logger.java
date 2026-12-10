@@ -28,7 +28,8 @@ public class Logger {
             } else {
                 value = arg.toString();
             }
-            template = template.replaceFirst("\\{}", value);
+
+            template = template.replaceFirst("\\{}", java.util.regex.Matcher.quoteReplacement(value));
         }
         return template;
     }

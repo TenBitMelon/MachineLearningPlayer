@@ -34,6 +34,8 @@ import static com.tenbitmelon.machinelearningplayer.util.Utils.*;
 public class MinecraftEnvironment {
 
     public static final int NORMALIZATION_DISTANCE = 15;
+    public static final int MIN_TICKS_ARROW_FIRED = 4;
+    public static final int MIN_TICKS_FULL_DRAW = 20;
     private static int nextEnvironmentId = 0;
     public final Vec3 centerPosition;
     public final int posX;
@@ -50,7 +52,6 @@ public class MinecraftEnvironment {
     private int ticksActionUse = 0;
     private int lastSlotSelected = 0;
     private boolean arrowWasFired = false;
-
     private int[][] heightMap = new int[32][32];
 
     public MinecraftEnvironment(ExperimentConfig args) {
@@ -301,7 +302,14 @@ public class MinecraftEnvironment {
     }
 
     public void reset() {
-        this.currentStep = 0;
+        reset(0);
+    }
+
+    public void reset(int initialStep) {
+        if (initialStep < 0 || initialStep > Math.max(0, args.maxEnvironmentSteps)) {
+            throw new IllegalArgumentException("Initial episode step must be within the episode limit");
+        }
+        this.currentStep = initialStep;
 
         // int[] coords = szudzikUnpairing(this.environmentId / 2);
         // generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 1);
@@ -399,6 +407,9 @@ public class MinecraftEnvironment {
 
         int slotChange = action.slotChange();
         agent.getInventory().setSelectedSlot(slotChange);
+        if (lastSlotSelected != slotChange) {
+            ticksActionUse = 0;
+        }
 
         arrowWasFired = false;
         int attackUse = action.attackUseItem();
@@ -408,7 +419,8 @@ public class MinecraftEnvironment {
             }
             ticksActionUse++;
         } else {
-            if (slotChange == 1 && ticksActionUse >= 20) arrowWasFired = true;
+            if (lastSlotSelected == 1 && slotChange == 1 && ticksActionUse >= MIN_TICKS_ARROW_FIRED)
+                arrowWasFired = true;
 
             agent.actionPack.stop(EntityPlayerActionPack.ActionType.USE);
             ticksActionUse = 0;
@@ -448,11 +460,10 @@ public class MinecraftEnvironment {
         RewardValues rewards = args.rewards;
 
         reward += rewards.damageDealt * damageDealt;
-        reward += rewards.damageTaken - 0.08f * damageTaken;
+        reward += rewards.damageTaken * damageTaken;
         // reward += -0.001f; // timestep cost
 
-        if (lastSlotSelected == 1 && ticksActionUse == 20) {
-            // The bow is fully drawn at 20 ticks, so give a reward for that
+        if (lastSlotSelected == 1 && ticksActionUse == MIN_TICKS_FULL_DRAW) {
             reward += rewards.bowFullyCharged;
         }
         if (arrowWasFired) {
@@ -499,7 +510,7 @@ public class MinecraftEnvironment {
         LoggedStatistics stats = new LoggedStatistics();
         stats.addBowSelectedSteps(lastSlotSelected == 1);
         stats.addBowDrawingSteps(lastSlotSelected == 1 && ticksActionUse > 0);
-        stats.addBowFullyDrawnSteps(lastSlotSelected == 1 && ticksActionUse >= 20);
+        stats.addBowFullyDrawnSteps(lastSlotSelected == 1 && ticksActionUse >= MIN_TICKS_FULL_DRAW);
         stats.addShieldUsingSteps(lastSlotSelected == 0 && ticksActionUse > 0);
         stats.addDamageDealt(damageDealt);
         stats.addDamageTaken(damageTaken);
@@ -547,39 +558,49 @@ public class MinecraftEnvironment {
                 0.01f,
                 0.1f,
                 0.05f,
-                0.001f,
+                0.004f,
                 0.8f,
                 -5.0f,
                 5.0f,
                 -1.0f,
-                0.0f,
+                -0.01f,
                 0.0f
             );
         }
 
         public RewardValues(Map<Object, Object> map) {
             this(
-                require(map, "damageTaken"),
-                require(map, "damageDealt"),
-                require(map, "damageBlocked"),
-                require(map, "bowFullyCharged"),
-                require(map, "arrowFired"),
-                require(map, "lookingAtTarget"),
-                require(map, "hittingWithArrow"),
-                require(map, "loss"),
-                require(map, "win"),
-                require(map, "draw"),
-                require(map, "proximity"),
-                require(map, "delta_distance")
+                value(map, "damageTaken", -0.08f),
+                value(map, "damageDealt", 0.08f),
+                value(map, "damageBlocked", 0.01f),
+                value(map, "bowFullyCharged", 0.1f),
+                value(map, "arrowFired", 0.05f),
+                value(map, "lookingAtTarget", 0.004f),
+                value(map, "hittingWithArrow", 0.8f),
+                value(map, "loss", -5.0f),
+                value(map, "win", 5.0f),
+                value(map, "draw", -1.0f),
+                value(map, "proximity", -0.01f),
+                value(map, "delta_distance", 0.0f)
             );
         }
 
-        private static float require(Map<Object, ?> values, String key) {
+        private static float value(Map<Object, ?> values, String key, float fallback) {
+            if (values == null) {
+                return fallback;
+            }
             Object value = values.get(key);
             if (value instanceof Number number) {
                 return number.floatValue();
             }
-            return Float.parseFloat(value.toString());
+            if (value == null) {
+                return fallback;
+            }
+            try {
+                return Float.parseFloat(String.valueOf(value).trim());
+            } catch (NumberFormatException e) {
+                return fallback;
+            }
         }
 
         public Map<String, Float> toMap() {

@@ -6,6 +6,7 @@ import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.BooleanControl
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.ButtonControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.TextControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
+import com.tenbitmelon.machinelearningplayer.environment.EpisodeOutcome;
 import com.tenbitmelon.machinelearningplayer.environment.MinecraftEnvironment;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import com.tenbitmelon.machinelearningplayer.environment.StepResult;
@@ -76,10 +77,14 @@ public class EvaluationManager {
     private static long evaluationStartTime = System.currentTimeMillis();
 
     public static void setup() {
+        setup(TrainingManager.args);
+    }
+
+    public static void setup(ExperimentConfig sourceConfig) {
         device = new Device("cuda:0");
 
         // Use single environment for evaluation
-        args.numEnvs = 1;
+        args = sourceConfig.copyWithNumEnvs(1);
 
         LivingEntity armorStand = (LivingEntity) ((CraftEntity) WORLD.spawnEntity(new Location(WORLD, 16.0, 8.0, 16.0), EntityType.ARMOR_STAND)).getHandle();
         armorStand.setInvulnerable(true);
@@ -291,22 +296,16 @@ public class EvaluationManager {
             lastEpisodeDamageTaken = episodeDamageTaken;
             lastEpisodeDamageDealt = episodeDamageDealt;
 
-            String outcome = "unknown";
-            if (stepResult.truncated()) {
-                truncations++;
-                outcome = "truncated";
-            } else if (stepResult.myHealth() > 0 && stepResult.targetHealth() <= 0) {
-                wins++;
-                outcome = "win";
-            } else if (stepResult.myHealth() <= 0 && stepResult.targetHealth() > 0) {
-                losses++;
-                outcome = "loss";
-            } else if (stepResult.myHealth() <= 0 && stepResult.targetHealth() <= 0) {
-                draws++;
-                outcome = "draw";
+            EpisodeOutcome outcome = EpisodeOutcome.classify(
+                stepResult.myHealth(), stepResult.targetHealth(), stepResult.terminated(), stepResult.truncated());
+            switch (outcome) {
+                case WIN -> wins++;
+                case LOSS -> losses++;
+                case DRAW -> draws++;
+                case TRUNCATED -> truncations++;
+                default -> { }
             }
-
-            lastEpisodeOutcome = outcome;
+            lastEpisodeOutcome = outcome.csvName();
 
             LOGGER.info("Episode {} completed: outcome={}, return={}, length={}, avgReturn={}, avgLength={}, W/L/D/T={}/{}/{}/{}",
                 totalEpisodes, outcome, episodeReturn, episodeLength, averageReturn, averageEpisodeLength, wins, losses, draws, truncations);
