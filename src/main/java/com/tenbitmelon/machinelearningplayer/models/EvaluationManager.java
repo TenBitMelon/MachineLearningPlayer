@@ -6,7 +6,6 @@ import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.BooleanControl
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.ButtonControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.TextControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
-import com.tenbitmelon.machinelearningplayer.environment.EpisodeOutcome;
 import com.tenbitmelon.machinelearningplayer.environment.MinecraftEnvironment;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import com.tenbitmelon.machinelearningplayer.environment.StepResult;
@@ -296,21 +295,27 @@ public class EvaluationManager {
             lastEpisodeDamageTaken = episodeDamageTaken;
             lastEpisodeDamageDealt = episodeDamageDealt;
 
-            EpisodeOutcome outcome = EpisodeOutcome.classify(
-                stepResult.myHealth(), stepResult.targetHealth(), stepResult.terminated(), stepResult.truncated());
-            switch (outcome) {
-                case WIN -> wins++;
-                case LOSS -> losses++;
-                case DRAW -> draws++;
-                case TRUNCATED -> truncations++;
-                default -> { }
+            if (stepResult.terminated()) {
+                if (stepResult.myHealth() > 0 && stepResult.targetHealth() <= 0) {
+                    wins++;
+                    lastEpisodeOutcome = "Win";
+                }
+                if (stepResult.myHealth() <= 0 && stepResult.targetHealth() > 0) {
+                    losses++;
+                    lastEpisodeOutcome = "Loss";
+                }
+                if (stepResult.myHealth() <= 0 && stepResult.targetHealth() <= 0) {
+                    draws++;
+                    lastEpisodeOutcome = "Draw";
+                }
             }
-            lastEpisodeOutcome = outcome.csvName();
+            if (stepResult.truncated()) {
+                truncations++;
+            }
 
             LOGGER.info("Episode {} completed: outcome={}, return={}, length={}, avgReturn={}, avgLength={}, W/L/D/T={}/{}/{}/{}",
-                totalEpisodes, outcome, episodeReturn, episodeLength, averageReturn, averageEpisodeLength, wins, losses, draws, truncations);
+                totalEpisodes, lastEpisodeOutcome, episodeReturn, episodeLength, averageReturn, averageEpisodeLength, wins, losses, draws, truncations);
 
-            // Reset episode metrics
             episodeReturn = 0.0;
             episodeLength = 0;
             episodeDamageTaken = 0.0f;

@@ -14,7 +14,6 @@ import java.util.Locale;
 
 public class TrainingLogger implements AutoCloseable {
     private final BufferedWriter writer;
-    private String[] columns;
 
     public TrainingLogger(ExperimentConfig args) {
         String logDir = "training/" + args.experimentId;
@@ -82,7 +81,9 @@ public class TrainingLogger implements AutoCloseable {
                 // "os_total_physical_bytes",
                 // "javacpp_deallocator_thread_alive"
             };
-            this.columns = columns;
+            writer.write(String.join(",", columns));
+            writer.newLine();
+            writer.flush();
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
@@ -94,20 +95,6 @@ public class TrainingLogger implements AutoCloseable {
 
     private static String formatNullableDouble(Double value) {
         return value != null ? formatDouble(value) : "";
-    }
-
-    public void appendColumns(String[] newColumns) {
-        if (newColumns == null || newColumns.length == 0) {
-            return;
-        }
-        String[] merged = new String[columns.length + newColumns.length];
-        System.arraycopy(columns, 0, merged, 0, columns.length);
-        System.arraycopy(newColumns, 0, merged, columns.length, newColumns.length);
-        this.columns = merged;
-    }
-
-    public String[] columns() {
-        return columns.clone();
     }
 
     public void logStep(

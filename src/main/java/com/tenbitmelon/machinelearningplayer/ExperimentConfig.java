@@ -105,8 +105,19 @@ public class ExperimentConfig {
      */
     @Nullable
     public Integer startingCheckpoint = null;
-    /** Checkpoint interval in iterations. */
+    /**
+     * Checkpoint interval in iterations.
+     */
     public int checkpointInterval = 100;
+    /**
+     * Probability per duel of using a frozen historical opponent.
+     */
+    public double historicalOpponentProbability = 0.2;
+    /**
+     * Save an opponent snapshot after this many completed PPO iterations.
+     */
+    public int snapshotInterval = 100;
+
     /**
      * Feature flags for enabling or disabling specific features in the experiment.
      */
@@ -159,6 +170,13 @@ public class ExperimentConfig {
             if (config.batchSize <= 0) {
                 config.batchSize = config.numEnvs * config.numSteps;
             }
+            if (!Double.isFinite(config.historicalOpponentProbability)
+                || config.historicalOpponentProbability < 0 || config.historicalOpponentProbability > 1) {
+                config.historicalOpponentProbability = 0.2;
+            }
+            if (config.snapshotInterval <= 0) {
+                config.snapshotInterval = 100;
+            }
             return config;
 
         } catch (IOException e) {
@@ -176,6 +194,8 @@ public class ExperimentConfig {
         c.numIterations = numIterations;
         c.startingCheckpoint = startingCheckpoint;
         c.checkpointInterval = checkpointInterval;
+        c.historicalOpponentProbability = historicalOpponentProbability;
+        c.snapshotInterval = snapshotInterval;
         c.batchSize = newNumEnvs * numSteps;
         c.featureFlags = EnumSet.copyOf(featureFlags.isEmpty()
             ? EnumSet.noneOf(FeatureFlag.class) : featureFlags);
@@ -242,6 +262,8 @@ public class ExperimentConfig {
             ", numIterations=" + numIterations +
             ", startingCheckpoint=" + startingCheckpoint +
             ", checkpointInterval=" + checkpointInterval +
+            ", historicalOpponentProbability=" + historicalOpponentProbability +
+            ", snapshotInterval=" + snapshotInterval +
             '}';
     }
 

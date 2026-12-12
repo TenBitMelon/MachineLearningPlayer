@@ -37,6 +37,7 @@ public class TrainingManager {
     public static boolean quitOnFinish = false;
     static SyncedVectorEnvironment environment;
     static MinecraftRL model;
+    static HistoricalOpponentPool historicalOpponents;
     static MinecraftRL.LSTMState initialLSTMState;
     static MinecraftRL.LSTMState nextLstmState;
     static VectorResetResult resetResult;
@@ -92,6 +93,8 @@ public class TrainingManager {
     private static Tensor nextDone;
     /** Shape: [numSteps, numEnvs] */
     private static Tensor advantages;
+    /** Shape: [numSteps, numEnvs] */
+    private static Tensor learnerMasks;
     private static boolean runningInnerLoop = false;
     private static boolean needsPostTickStep = false;
     private static int numTerminations = 0;
@@ -100,7 +103,6 @@ public class TrainingManager {
 
 
     public static void setup() {
-
         // TODO: torch.cuda.amp.autocast for mixed precision training
         // TODO: gradient scaling
 
@@ -118,6 +120,7 @@ public class TrainingManager {
         model.to(device, false);
         modelParameters = model.parameters();
         environment = new SyncedVectorEnvironment(args);
+        historicalOpponents = new HistoricalOpponentPool(args, device);
 
         adamOptions = new AdamOptions(args.learningRate);
         adamOptions.eps().put(1e-5);
@@ -128,6 +131,7 @@ public class TrainingManager {
         actions = torch.zeros(new long[]{args.numSteps, args.numEnvs, Action.ACTION_SPACE_SIZE}, deviceTensorOptions);
         logprobs = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         rewards = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
+        learnerMasks = torch.ones(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         dones = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         terminations = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         valuesPreReset = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
@@ -189,6 +193,14 @@ public class TrainingManager {
     }
 
     public static void shutdown() {
+        if (historicalOpponents != null) {
+            historicalOpponents.close();
+            historicalOpponents = null;
+        }
+        if (learnerMasks != null) {
+            learnerMasks.close();
+            learnerMasks = null;
+        }
         if (leakLogger != null)
             leakLogger.close();
         if (trainingLogger != null)
@@ -267,6 +279,9 @@ public class TrainingManager {
         if (resetResult == null) {
             LOGGER.info("Initial environment reset...");
             resetResult = environment.reset();
+            for (int pair = 0; pair < args.numEnvs / 2; pair++) {
+                historicalOpponents.resetPair(pair);
+            }
             Tensor tensor = resetResult.observationsTensor();
             nextObs = tensor.to(device, torch.ScalarType.Float);
             tensor.close();
@@ -419,6 +434,11 @@ public class TrainingManager {
         // with torch.no_grad():
         NoGradGuard noGrad = new NoGradGuard();
         MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextLstmState, nextDone);
+        historicalOpponents.apply(nextObs, nextLstmState, nextDone, actionResult);
+        try (Tensor mask = torch.tensor(historicalOpponents.learnerMask(), new TensorOptions(device));
+             Tensor destination = learnerMasks.get(step)) {
+            destination.copy_(mask);
+        }
         nextLstmState.copy_(actionResult.lstmState());
 
         try (Tensor slice = values.get(step)) {
@@ -481,6 +501,13 @@ public class TrainingManager {
         next_obs, next_done = torch.Tensor(next_obs).to(device), torch.Tensor(next_done).to(device)
          */
         VectorStepResult stepResult = environment.postTickStep(model, nextLstmState, device);
+        // The environment has reset finished duels. Assign their next opponents explicitly
+        // before collecting another action, using the episode boundaries in the step result.
+        for (int i = 0; i < args.numEnvs; i += 2) {
+            if (stepResult.terminated()[i] || stepResult.truncated()[i]) {
+                historicalOpponents.resetPair(i / 2);
+            }
+        }
 
         nextObs.close();
         Tensor rawObs = stepResult.observationsTensor();
@@ -593,7 +620,12 @@ public class TrainingManager {
             Tensor add1 = rewards.get(t).add(mul1);
             Tensor delta = add1.sub(values.get(t));
 
-            Tensor mul22 = nextNonTerminal.mul(SCALAR_GAMMA_GAE_LAMBDA);
+            Tensor traceContinuation;
+            try (Tensor ones = torch.ones_like(truncated);
+                 Tensor notTruncated = ones.sub(truncated)) {
+                traceContinuation = nextNonTerminal.mul(notTruncated);
+            }
+            Tensor mul22 = traceContinuation.mul(SCALAR_GAMMA_GAE_LAMBDA);
             Tensor mul2 = mul22.mul(lastGAELam);
             Tensor advantage = delta.add(mul2);
 
@@ -604,6 +636,7 @@ public class TrainingManager {
             add1.close();
             delta.close();
             mul22.close();
+            traceContinuation.close();
             mul2.close();
             advantage.close();
             nextNonTerminal.close();
@@ -652,6 +685,8 @@ public class TrainingManager {
         Tensor bReturns = returns.reshape(-1); // (numSteps, numEnvs) -> (numSteps*numEnvs,)
         /// [numSteps*numEnvs]
         Tensor bValues = values.reshape(-1); // (numSteps, numEnvs) -> (numSteps*numEnvs,)
+        /// [numSteps*numEnvs]
+        Tensor bLearnerMasks = learnerMasks.reshape(-1); // (numSteps, numEnvs) -> (numSteps*numEnvs,)
 
 
         /*
@@ -686,9 +721,8 @@ public class TrainingManager {
 
         final boolean noLstm = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_LSTM);
         final boolean noBackward = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_BACKWARD);
-        final boolean noOptimizerStep =
-            args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_OPTIMIZER_STEP);
-        final boolean noGather = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_GATHER);
+        final boolean noOptimizerStep = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_OPTIMIZER_STEP);
+        final boolean noGather = args.historicalOpponentProbability == 0 && args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_GATHER);
         final int bisectUpdateEpochs =
             args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_SINGLE_EPOCH) ? 1 : args.updateEpochs;
         final boolean noUpdate = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_UPDATE);
@@ -733,6 +767,18 @@ public class TrainingManager {
                 Tensor flatindsindexselect = flatinds.index_select(1, mbenvinds);
                 Tensor mb_inds = flatindsindexselect.ravel(); // (numSteps, numEnvs) -> (numSteps, envsPerBatch) -> (numSteps*envsPerBatch,)
                 flatindsindexselect.close();
+
+                Tensor learnerRows;
+                try (Tensor mask = bLearnerMasks.index_select(0, mb_inds);
+                     Tensor nonzero = mask.nonzero()) {
+                    learnerRows = nonzero.reshape(-1);
+                }
+
+                if (learnerRows.numel() == 0) {
+                    batchScope.close();
+                    continue;
+                }
+
 
                 /*
                 _, newlogprob, entropy, newvalue, _ = agent.get_action_and_value(
@@ -779,7 +825,10 @@ public class TrainingManager {
                 ratio = logratio.exp()
                 */
 
-                Tensor totalLogProbs = actionAndValueResult.totalLogProbs();
+                Tensor totalLogProbs = actionAndValueResult.totalLogProbs().index_select(0, learnerRows);
+                Tensor learnerIndices = mb_inds.index_select(0, learnerRows);
+                mb_inds.close();
+                mb_inds = learnerIndices;
                 Tensor selected = bLogProbs.index_select(0, mb_inds); // (numSteps*numEnvs,) -> (batchSize,)
                 Tensor logRatio = totalLogProbs.sub(selected);
                 Tensor ratio = logRatio.exp();
@@ -829,7 +878,7 @@ public class TrainingManager {
 
                 if (args.normAdv) {
                     Tensor mean = mbAdvantages.mean();
-                    Tensor std = mbAdvantages.std();
+                    Tensor std = mbAdvantages.std(false);
                     Tensor shiftedAdvantages = mbAdvantages.sub(mean);
                     Tensor stdWithEps = std.add(SCALAR_1E_8);
                     Tensor normalizedAdvantages = shiftedAdvantages.div(stdWithEps);
@@ -860,7 +909,7 @@ public class TrainingManager {
                 newvalue = newvalue.view(-1)
                 */
 
-                Tensor newvalue = actionAndValueResult.value().view(-1); // (batch, 1) -> (batch,)
+                Tensor newvalue = actionAndValueResult.value().view(-1).index_select(0, learnerRows); // (batch, 1) -> (batch,)
 
                 /*
                 if args.clip_vloss:
@@ -915,7 +964,7 @@ public class TrainingManager {
                 */
 
                 if (entropyLossTensor != null) entropyLossTensor.close();
-                entropyLossTensor = actionAndValueResult.totalEntropy().mean();
+                entropyLossTensor = actionAndValueResult.totalEntropy().index_select(0, learnerRows).mean();
                 Tensor loss = pgLossTensor.sub(
                     entropyLossTensor.mul(SCALAR_ENT_COEF)
                 ).add(
@@ -992,8 +1041,9 @@ public class TrainingManager {
             explained_var = np.nan if var_y == 0 else 1 - np.var(y_true - y_pred) / var_y
              */
 
-            Tensor yPred = bValues.cpu();
-            Tensor yTrue = bReturns.cpu();
+            Tensor learnerIndices = bLearnerMasks.nonzero().reshape(-1);
+            Tensor yPred = bValues.index_select(0, learnerIndices).cpu();
+            Tensor yTrue = bReturns.index_select(0, learnerIndices).cpu();
             double varY = yTrue.var().item().toDouble();
             double explainedVar;
             if (varY == 0) {
@@ -1100,6 +1150,7 @@ public class TrainingManager {
         bAdvantages.close();
         bReturns.close();
         bValues.close();
+        bLearnerMasks.close();
         envinds.close();
         flatinds.close();
         if (initialLSTMState != null) {
@@ -1114,6 +1165,8 @@ public class TrainingManager {
             leakLogger.iterEnd(iteration);
         }
 
+        historicalOpponents.capture(model, iteration +
+            (args.startingCheckpoint == null ? 0 : args.startingCheckpoint - 1));
         iteration++;
 
         if (args.checkpointInterval > 0 && iteration % args.checkpointInterval == 0) {
