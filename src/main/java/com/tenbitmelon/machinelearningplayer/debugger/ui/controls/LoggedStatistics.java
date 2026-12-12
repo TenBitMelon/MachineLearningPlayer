@@ -1,7 +1,5 @@
 package com.tenbitmelon.machinelearningplayer.debugger.ui.controls;
 
-import com.tenbitmelon.machinelearningplayer.environment.StepResult;
-
 public final class LoggedStatistics {
     private Float bowSelectedSteps = null;
     private Float bowDrawingSteps = null;

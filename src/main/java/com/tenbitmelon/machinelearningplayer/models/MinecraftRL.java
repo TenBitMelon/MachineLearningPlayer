@@ -52,21 +52,18 @@ public class MinecraftRL extends Module {
             nn.Tanh(),
          */
 
-        int observationHeightSizeIn = 7 * 7;
-        int observationHeightSizeOut = 16;
         SequentialImpl localHeightmapConv = new SequentialImpl();
 
-        if (args.featureFlags.contains(ExperimentConfig.FeatureFlag.HEIGHT_MAP_CONV)) {
-            // Conv2d Input size = [B, 1, 7, 7]
-            Conv2dOptions conv2dOptions = new Conv2dOptions(1, 4, new LongPointer(3, 3));
-            Conv2dImpl conv2d = new Conv2dImpl(conv2dOptions);
-            localHeightmapConv.push_back("height_conv_conv2d", conv2d);
+        // Conv2d Input size = [B, 1, 7, 7]
+        Conv2dOptions conv2dOptions = new Conv2dOptions(1, 4, new LongPointer(3, 3));
+        Conv2dImpl conv2d = new Conv2dImpl(conv2dOptions);
+        localHeightmapConv.push_back("height_conv_conv2d", conv2d);
 
-            TanhImpl convTanh1 = new TanhImpl();
-            localHeightmapConv.push_back("height_conv_tanh1", convTanh1);
+        TanhImpl convTanh1 = new TanhImpl();
+        localHeightmapConv.push_back("height_conv_tanh1", convTanh1);
 
-            observationHeightSizeIn = 4 * 5 * 5; // 4 channels, 5x5 output from conv2d
-        }
+        int observationHeightSizeOut = 16;
+        int observationHeightSizeIn = 4 * 5 * 5; // 4 channels, 5x5 output from conv2d
 
         FlattenImpl flatten = new FlattenImpl();
         localHeightmapConv.push_back("height_conv_flatten", flatten);
@@ -124,7 +121,7 @@ public class MinecraftRL extends Module {
                 nn.init.orthogonal_(param, 1.0)
         */
 
-        int lstmSize = args.featureFlags.contains(ExperimentConfig.FeatureFlag.LSTM_SIZE_128) ? 128 : 64;
+        int lstmSize = 64;
         LSTMImpl lstm = new LSTMImpl(64, lstmSize);
         if (initializeWeights) {
             StringVector keys = lstm.named_parameters().keys();
@@ -340,8 +337,8 @@ public class MinecraftRL extends Module {
         TensorVector oneSubDoneList = torch.unbind(oneSubDone, 0);
 
         if (skipLstm) {
-            Tensor repeated = hidden.expand(new long[]{seqLen, batchSize, hidden.size(2)}).reshape(
-                new long[]{seqLen * batchSize, hidden.size(2)});
+            Tensor repeated = hidden.expand(seqLen, batchSize, hidden.size(2)).reshape(
+                seqLen * batchSize, hidden.size(2));
             repeated.retainReference();
             hiddenState.retainReference();
             cellState.retainReference();
@@ -452,16 +449,12 @@ public class MinecraftRL extends Module {
         return getActionAndValue(nextObs, nextLstmState, nextDone, null);
     }
 
-    public ActionAndValue getActionAndValue(Tensor observation, LSTMState lstmState, Tensor done, @Nullable Tensor action) {
-        return getActionAndValue(observation, lstmState, done, action, false);
-    }
-
     public ActionAndValue getActionAndValue(Tensor observation, LSTMState lstmState, Tensor done,
-                                            @Nullable Tensor action, boolean skipLstm) {
+                                            @Nullable Tensor action) {
         /*
         hidden, lstm_state = self.get_states(x, lstm_state, done)
          */
-        States states = this.getStates(observation, lstmState, done, skipLstm);
+        States states = this.getStates(observation, lstmState, done);
         Tensor hidden = states.newHiddenTensor; // (seqLen * batchSize, input_size)
 
         PointerScope scope = new PointerScope();

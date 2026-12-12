@@ -5,18 +5,18 @@ import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.TypeDescription;
 import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.constructor.AbstractConstruct;
 import org.yaml.snakeyaml.constructor.Constructor;
-import org.yaml.snakeyaml.nodes.*;
+import org.yaml.snakeyaml.nodes.MappingNode;
+import org.yaml.snakeyaml.nodes.Node;
+import org.yaml.snakeyaml.nodes.NodeId;
+import org.yaml.snakeyaml.nodes.Tag;
 import org.yaml.snakeyaml.representer.Representer;
 
 import javax.annotation.Nullable;
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -268,23 +268,9 @@ public class ExperimentConfig {
     }
 
     public enum FeatureFlag {
-        HEIGHT_MAP_CONV,
-        LSTM_SIZE_128,
         LAYER_NORM,
         LEAK_PROBE,
         ALLOCATOR_SNAPSHOT,
         MINIMAL_LOGGING,
-        /** Skip the whole update loop, leaving only rollout collectio . */
-        PPO_NO_UPDATE,
-        /** Skip the per-timestep LSTM recurrence in the forward pass */
-        PPO_NO_LSTM,
-        /** Skip {@code loss.backward()}, keeping the forward pass and the loss */
-        PPO_NO_BACKWARD,
-        /** Skip {@code optimizer.step()} */
-        PPO_NO_OPTIMIZER_STEP,
-        /** Build each minibatch by slicing a buffer */
-        PPO_NO_GATHER,
-        /** Run one update epoch instead of {@code updateEpochs}. */
-        PPO_SINGLE_EPOCH
     }
 }

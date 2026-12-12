@@ -42,6 +42,7 @@ public class MinecraftEnvironment {
     public final int posZ;
     public final int environmentId;
     private final ExperimentConfig args;
+    private final int[][] heightMap = new int[32][32];
     public Agent agent;
     public LivingEntity targetEntity;
     // TextWindow environmentLog;
@@ -52,7 +53,6 @@ public class MinecraftEnvironment {
     private int ticksActionUse = 0;
     private int lastSlotSelected = 0;
     private boolean arrowWasFired = false;
-    private int[][] heightMap = new int[32][32];
 
     public MinecraftEnvironment(ExperimentConfig args) {
         this.args = args;

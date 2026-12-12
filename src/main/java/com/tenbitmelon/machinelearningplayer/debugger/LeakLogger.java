@@ -53,7 +53,7 @@ public final class LeakLogger implements AutoCloseable {
     private static final java.lang.management.GarbageCollectorMXBean[] GC_BEANS =
         ManagementFactory.getGarbageCollectorMXBeans().toArray(new java.lang.management.GarbageCollectorMXBean[0]);
     private final ExperimentConfig args;
-    private BufferedWriter writer;
+    private final BufferedWriter writer;
     private long iterStartMs = -1L;
 
     public LeakLogger(ExperimentConfig args) {

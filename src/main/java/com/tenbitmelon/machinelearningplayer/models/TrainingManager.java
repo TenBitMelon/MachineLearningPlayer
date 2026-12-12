@@ -719,26 +719,7 @@ public class TrainingManager {
 
         double approxKl = 0;
 
-        final boolean noLstm = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_LSTM);
-        final boolean noBackward = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_BACKWARD);
-        final boolean noOptimizerStep = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_OPTIMIZER_STEP);
-        final boolean noGather = args.historicalOpponentProbability == 0 && args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_GATHER);
-        final int bisectUpdateEpochs =
-            args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_SINGLE_EPOCH) ? 1 : args.updateEpochs;
-        final boolean noUpdate = args.featureFlags.contains(ExperimentConfig.FeatureFlag.PPO_NO_UPDATE);
-        if (noUpdate) {
-            TensorOptions zeroOpts = new TensorOptions(device);
-            oldApproxKlTensor = torch.zeros(new long[]{1}, zeroOpts);
-            vLossTensor = torch.zeros(new long[]{1}, zeroOpts);
-            pgLossTensor = torch.zeros(new long[]{1}, zeroOpts);
-            entropyLossTensor = torch.zeros(new long[]{1}, zeroOpts);
-            LOGGER.warn("PPO_NO_UPDATE is set: skipping the entire update loop. The policy will not train and the loss columns are meaningless. This arm exists only to measure how much of the native memory growth comes from the update rather than from collection.");
-        } else if (noLstm || noBackward || noOptimizerStep || noGather || bisectUpdateEpochs != args.updateEpochs) {
-            LOGGER.warn("PPO bisection arm active: noLstm={} noBackward={} noOptimizerStep={} noGather={} epochs={} (normally {}). The policy will not train correctly and the loss columns are meaningless; this run exists only to attribute native memory growth.",
-                noLstm, noBackward, noOptimizerStep, noGather, bisectUpdateEpochs, args.updateEpochs);
-        }
-
-        for (int epoch = 0; !noUpdate && epoch < bisectUpdateEpochs; epoch++) {
+        for (int epoch = 0; epoch < args.updateEpochs; epoch++) {
             PointerScope epochScope = new PointerScope();
 
             /*
@@ -791,34 +772,19 @@ public class TrainingManager {
 
                 Tensor lstmStateHidden = initialLSTMState.hiddenState().index_select(1, mbenvinds); // (1, numEnvs, hidden_size) -> (1, envsPerBatch, hidden_size)
                 Tensor lstmStateCell = initialLSTMState.cellState().index_select(1, mbenvinds); // (1, numEnvs, hidden_size) -> (1, envsPerBatch, hidden_size)
-                Tensor mbObs;
-                Tensor mbDones;
-                Tensor mbActions;
-                if (noGather) {
-                    int rowOffset = start * args.numSteps;
-                    mbObs = bObs.narrow(0, rowOffset, (long) envsPerBatch * args.numSteps);
-                    mbDones = bDones.narrow(0, rowOffset, (long) envsPerBatch * args.numSteps);
-                    mbActions = bActions.narrow(0, rowOffset, (long) envsPerBatch * args.numSteps);
-                } else {
-                    mbObs = bObs.index_select(0, mb_inds);
-                    mbDones = bDones.index_select(0, mb_inds);
-                    mbActions = bActions.index_select(0, mb_inds);
-                }
+
+                Tensor mbObs = bObs.index_select(0, mb_inds);
+                Tensor mbDones = bDones.index_select(0, mb_inds);
+                Tensor mbActions = bActions.index_select(0, mb_inds);
 
                 MinecraftRL.ActionAndValue actionAndValueResult = model.getActionAndValue(
                     mbObs, // (numSteps*numEnvs, OBSERVATION_SPACE_SIZE) -> (batchSize, OBSERVATION_SPACE_SIZE)
                     new MinecraftRL.LSTMState(lstmStateHidden, lstmStateCell),
                     mbDones, // (numSteps*numEnvs,) -> (batchSize,)
-                    mbActions, // (numSteps*numEnvs, ACTION_SPACE_SIZE) -> (batchSize, ACTION_SPACE_SIZE)
-                    noLstm
+                    mbActions // (numSteps*numEnvs, ACTION_SPACE_SIZE) -> (batchSize, ACTION_SPACE_SIZE)
                 );
                 lstmStateHidden.close();
                 lstmStateCell.close();
-                if (noGather) {
-                    mbObs.close();
-                    mbDones.close();
-                    mbActions.close();
-                }
 
                 /*
                 logratio = newlogprob - b_logprobs[mb_inds]
@@ -979,13 +945,10 @@ public class TrainingManager {
                 */
 
                 optimizer.zero_grad();
-                if (!noBackward) {
-                    loss.backward();
-                }
+                loss.backward();
                 torch.clip_grad_norm_(modelParameters, args.maxGradNorm);
-                if (!noOptimizerStep) {
-                    optimizer.step();
-                }
+                optimizer.step();
+
 
                 actionAndValueResult.close();
                 mbenvinds.close();
