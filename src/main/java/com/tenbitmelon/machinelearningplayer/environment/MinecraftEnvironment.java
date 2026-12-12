@@ -46,7 +46,7 @@ public class MinecraftEnvironment {
     private final int[][] heightMap = new int[32][32];
     public Agent agent;
     public LivingEntity targetEntity;
-    public Tensor lastAction;
+    public Action lastAction;
 
     // TextWindow environmentLog;
     private int currentStep = 0;
@@ -319,7 +319,7 @@ public class MinecraftEnvironment {
             lastAction
         );
 
-        agent.displayObservation(observation);
+        // agent.displayObservation(observation);
 
         return observation;
     }
@@ -385,11 +385,8 @@ public class MinecraftEnvironment {
         lastSlotSelected = 0;
     }
 
-    public void preTickStep(Tensor actionTensor) {
-        Action action = new Action(actionTensor);
-        if (lastAction != null) lastAction.close();
-        lastAction = actionTensor.clone();
-        lastAction.retainReference();
+    public void preTickStep(Action action) {
+        lastAction = action;
 
         this.currentStep++;
         agent.actionPack.stopMovement();
@@ -457,7 +454,6 @@ public class MinecraftEnvironment {
         }
 
         lastSlotSelected = slotChange;
-        action.close();
     }
 
     public StepResult postTickStep() {

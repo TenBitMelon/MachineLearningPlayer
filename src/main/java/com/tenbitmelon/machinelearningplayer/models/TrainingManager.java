@@ -103,6 +103,15 @@ public class TrainingManager {
     private static boolean needsPostTickStep = false;
     private static int numTerminations = 0;
     private static int numTruncations = 0;
+    private static Tensor[] observationViews;
+    private static Tensor[] terminationViews;
+    private static Tensor[] truncationViews;
+    private static Tensor[] doneViews;
+    private static Tensor[] valuePreResetViews;
+    private static Tensor[] actionViews;
+    private static Tensor[] logprobViews;
+    private static Tensor[] learnerMaskViews;
+    private static Tensor[] valueViews;
 
     public static void setup() {
         // TODO: torch.cuda.amp.autocast for mixed precision training
@@ -139,6 +148,16 @@ public class TrainingManager {
         valuesPreReset = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         truncations = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         values = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
+
+        observationViews = createStepViews(observations);
+        terminationViews = createStepViews(terminations);
+        truncationViews = createStepViews(truncations);
+        doneViews = createStepViews(dones);
+        valuePreResetViews = createStepViews(valuesPreReset);
+        actionViews = createStepViews(actions);
+        logprobViews = createStepViews(logprobs);
+        learnerMaskViews = createStepViews(learnerMasks);
+        valueViews = createStepViews(values);
 
         nextTermination = torch.zeros(new long[]{args.numEnvs}, deviceTensorOptions);
         nextTruncation = torch.zeros(new long[]{args.numEnvs}, deviceTensorOptions);
@@ -195,6 +214,24 @@ public class TrainingManager {
     }
 
     public static void shutdown() {
+        closeStepViews(observationViews);
+        observationViews = null;
+        closeStepViews(terminationViews);
+        terminationViews = null;
+        closeStepViews(truncationViews);
+        truncationViews = null;
+        closeStepViews(doneViews);
+        doneViews = null;
+        closeStepViews(valuePreResetViews);
+        valuePreResetViews = null;
+        closeStepViews(actionViews);
+        actionViews = null;
+        closeStepViews(logprobViews);
+        logprobViews = null;
+        closeStepViews(learnerMaskViews);
+        learnerMaskViews = null;
+        closeStepViews(valueViews);
+        valueViews = null;
         if (historicalOpponents != null) {
             historicalOpponents.close();
             historicalOpponents = null;
@@ -265,6 +302,23 @@ public class TrainingManager {
         scalarsInitialized = false;
     }
 
+    private static Tensor[] createStepViews(Tensor buffer) {
+        Tensor[] views = new Tensor[Math.toIntExact(buffer.size(0))];
+        for (int i = 0; i < views.length; i++) {
+            views[i] = buffer.get(i);
+            views[i].retainReference();
+        }
+        return views;
+    }
+
+    private static void closeStepViews(Tensor[] views) {
+        if (views != null) {
+            for (Tensor view : views) {
+                view.close();
+            }
+        }
+    }
+
     // Placeholder for future implementation
     public static void trainingStep() {
         if (CURRENT_MODE != MachineLearningPlayer.Mode.TRAINING) return;
@@ -287,7 +341,6 @@ public class TrainingManager {
             Tensor tensor = resetResult.observationsTensor();
             nextObs = tensor.to(device, torch.ScalarType.Float);
             tensor.close();
-            resetResult.close();
         }
 
         if (sprint) {
@@ -405,23 +458,14 @@ public class TrainingManager {
          */
 
         // globalStep += args.numEnvs;
-        try (Tensor slice = observations.get(step)) {
-            Tensor detached = nextObs.detach();
-            slice.copy_(detached);
-            detached.close();
-        }
-        try (Tensor doneSlice = terminations.get(step)) {
-            doneSlice.copy_(nextTermination);
-        }
-        try (Tensor doneSlice = truncations.get(step)) {
-            doneSlice.copy_(nextTruncation);
-        }
-        try (Tensor doneSlice = dones.get(step)) {
-            doneSlice.copy_(nextDone);
-        }
-        try (Tensor valueSlice = valuesPreReset.get(step)) {
-            valueSlice.copy_(nextValuePreReset);
-        }
+
+        Tensor detached = nextObs.detach();
+        observationViews[step].copy_(detached);
+        detached.close();
+        terminationViews[step].copy_(nextTermination);
+        truncationViews[step].copy_(nextTruncation);
+        doneViews[step].copy_(nextDone);
+        valuePreResetViews[step].copy_(nextValuePreReset);
 
         /*
         with torch.no_grad():
@@ -436,20 +480,16 @@ public class TrainingManager {
         NoGradGuard noGrad = new NoGradGuard();
         MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextLstmState, nextDone);
         historicalOpponents.apply(nextObs, nextLstmState, nextDone, actionResult);
-        try (Tensor mask = torch.tensor(historicalOpponents.learnerMask(), new TensorOptions(device));
-             Tensor destination = learnerMasks.get(step)) {
-            destination.copy_(mask);
+        try (Tensor mask = torch.tensor(historicalOpponents.learnerMask(), new TensorOptions(device))) {
+            learnerMaskViews[step].copy_(mask);
         }
         nextLstmState.copy_(actionResult.lstmState());
 
-        try (Tensor slice = values.get(step)) {
+        try (
             Tensor value = actionResult.value();
             Tensor flattened = value.flatten(); // (numEnvs, 1) -> (numEnvs,)
-
-            slice.copy_(flattened);
-
-            value.close();
-            flattened.close();
+        ) {
+            valueViews[step].copy_(flattened);
         }
 
         noGrad.close();
@@ -460,26 +500,23 @@ public class TrainingManager {
          */
 
         Tensor actionResultAction = actionResult.action();
-        try (Tensor actionSlice = actions.get(step)) {
-            Tensor detachedAction = actionResultAction.detach();
-            actionSlice.copy_(detachedAction);
-            detachedAction.close();
+        try (Tensor detachedAction = actionResultAction.detach();) {
+            actionViews[step].copy_(detachedAction);
         }
-        try (Tensor logProbSlice = logprobs.get(step)) {
-            logProbSlice.copy_(actionResult.totalLogProbs());
-        }
+        logprobViews[step].copy_(actionResult.totalLogProbs());
+
 
         logText = "Stepping environment for step " + step;
         /*
         next_obs, reward, terminations, truncations, infos = envs.step(action.cpu().numpy())
          */
 
-        Tensor actionTensor = actionResultAction.cpu();
+        float[] actionArray = new float[args.numEnvs * Action.ACTION_SPACE_SIZE];
+        actionResultAction.cpu().data_ptr_float().get(actionArray);
         actionResultAction.close();
-        environment.preTickStep(actionTensor);
+        environment.preTickStep(actionArray);
 
         actionResult.close();
-        actionTensor.close();
 
         needsPostTickStep = true;
         scope.close();
@@ -510,26 +547,15 @@ public class TrainingManager {
             }
         }
 
-        nextObs.close();
         Tensor rawObs = stepResult.observationsTensor();
-        nextObs = rawObs.to(device, torch.ScalarType.Float);
-        nextObs.retainReference();
+        nextObs.copy_(rawObs.to(device, torch.ScalarType.Float));
         rawObs.close();
 
         TensorOptions tensorOptions = new TensorOptions().device(new DeviceOptional(device)).dtype(new ScalarTypeOptional(torch.ScalarType.Float));
 
-        nextTermination.close();
-        nextTermination = torch.tensor(stepResult.terminatedInt(), tensorOptions);
-        nextTermination.retainReference();
-
-        nextTruncation.close();
-        nextTruncation = torch.tensor(stepResult.truncatedInt(), tensorOptions);
-        nextTruncation.retainReference();
-
-        nextDone.close();
-        nextDone = torch.tensor(stepResult.logicalOrTerminationsAndTruncations(), tensorOptions);
-        nextDone.retainReference();
-
+        nextTermination.copy_(torch.tensor(stepResult.terminatedInt(), tensorOptions));
+        nextTruncation.copy_(torch.tensor(stepResult.truncatedInt(), tensorOptions));
+        nextDone.copy_(torch.tensor(stepResult.logicalOrTerminationsAndTruncations(), tensorOptions));
 
         Tensor stepRewards = torch.tensor(stepResult.rewards(), tensorOptions); // (numEnvs,)
         try (Tensor rewardSlice = rewards.get(step)) {
@@ -558,8 +584,6 @@ public class TrainingManager {
         logMap.put("arrows_hit", stepResult.stats().arrowsHit());
         logMap.put("avg_hp_diff_on_terminate", stepResult.stats().avgHpDiffOnTerminate());
         logMap.put("avg_distance_between", stepResult.stats().avgDistanceBetween());
-
-        stepResult.close();
 
         scope.close();
 

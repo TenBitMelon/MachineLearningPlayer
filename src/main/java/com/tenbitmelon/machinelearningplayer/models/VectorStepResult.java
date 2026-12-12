@@ -10,16 +10,18 @@ import javax.annotation.Nullable;
 
 public record VectorStepResult(Observation[] observations, float[] rewards, boolean[] terminated,
                                boolean[] truncated, LoggedStatistics stats,
-                               @Nullable Tensor nextValuePreReset) implements AutoCloseable {
+                               @Nullable Tensor nextValuePreReset) {
+
     static Tensor createObservationTensor(Observation[] observations) {
-        TensorVector tensorVector = new TensorVector();
-        for (Observation observation : observations) {
-            Tensor tensor = observation.tensor();
-            tensorVector.push_back(tensor);
+        float[] obsData = new float[observations.length * Observation.OBSERVATION_SPACE_SIZE];
+        for (int i = 0; i < observations.length; i++) {
+            System.arraycopy(observations[i].data(), 0, obsData, i * Observation.OBSERVATION_SPACE_SIZE, Observation.OBSERVATION_SPACE_SIZE);
         }
-        Tensor stack = torch.stack(tensorVector, 0);  // (OBSERVATION_SPACE_SIZE,) x N -> (N, OBSERVATION_SPACE_SIZE)
-        tensorVector.close();
-        return stack;
+
+        Tensor tensor = torch.tensor(obsData);
+        Tensor reshape = tensor.reshape(observations.length, Observation.OBSERVATION_SPACE_SIZE);
+        tensor.close();
+        return reshape;
     }
 
     public int[] logicalOrTerminationsAndTruncations() {
@@ -32,7 +34,7 @@ public record VectorStepResult(Observation[] observations, float[] rewards, bool
     }
 
     public Tensor observationsTensor() {
-        return createObservationTensor(observations);
+        return VectorStepResult.createObservationTensor(observations);
     }
 
     public int numTruncations() {
@@ -69,12 +71,5 @@ public record VectorStepResult(Observation[] observations, float[] rewards, bool
             truncatedInt[i] = truncated[i] ? 1 : 0;
         }
         return truncatedInt;
-    }
-
-    @Override
-    public void close() {
-        for (Observation observation : observations) {
-            observation.close();
-        }
     }
 }

@@ -4,7 +4,7 @@ import net.minecraft.world.phys.Vec2;
 import org.bytedeco.javacpp.FloatPointer;
 import org.bytedeco.pytorch.Tensor;
 
-public class Action implements AutoCloseable {
+public class Action {
 
     public static final int SIZE_FORWARD_MOVE_KEY = 1;
     public static final int SIZE_STRAFE_MOVE_KEY = 1;
@@ -24,15 +24,11 @@ public class Action implements AutoCloseable {
 
     public static final int ACTION_SPACE_SIZE = OFFSET_LOOK_CHANGE + SIZE_LOOK_CHANGE;
 
-    final Tensor data;
-    private final FloatPointer cachedData;
+    private final float[] cachedData;
 
-    public Action(Tensor data) {
-        this.data = data;
-
-        this.cachedData = data
-            // .contiguous()
-            .data_ptr_float();
+    public Action(float[] data, int index) {
+        this.cachedData = new float[ACTION_SPACE_SIZE];
+        System.arraycopy(data, index * ACTION_SPACE_SIZE, this.cachedData, 0, ACTION_SPACE_SIZE);
     }
 
     /**
@@ -40,7 +36,7 @@ public class Action implements AutoCloseable {
      * - Shape: (1,)
      */
     public int jumping() {
-        return (int) cachedData.get(OFFSET_JUMPING);
+        return (int) cachedData[OFFSET_JUMPING];
     }
 
     /**
@@ -49,7 +45,7 @@ public class Action implements AutoCloseable {
      * 0 = none, 1 = sprinting, 2 = sneaking
      */
     public int sprintingSneaking() {
-        return (int) cachedData.get(OFFSET_SPRINTING_SNEAKING);
+        return (int) cachedData[OFFSET_SPRINTING_SNEAKING];
     }
 
     /**
@@ -58,8 +54,8 @@ public class Action implements AutoCloseable {
      */
     public Vec2 lookChange() {
         return new Vec2(
-            cachedData.get(OFFSET_LOOK_CHANGE),
-            cachedData.get(OFFSET_LOOK_CHANGE + 1)
+            cachedData[OFFSET_LOOK_CHANGE],
+            cachedData[OFFSET_LOOK_CHANGE + 1]
         );
     }
 
@@ -69,7 +65,7 @@ public class Action implements AutoCloseable {
      * 0 = no movement, 1 = forward, 2 = backward
      */
     public int forwardMoveKey() {
-        int val = (int) cachedData.get(OFFSET_FORWARD_MOVE_KEY);
+        int val = (int) cachedData[OFFSET_FORWARD_MOVE_KEY];
         return val;
     }
 
@@ -79,7 +75,7 @@ public class Action implements AutoCloseable {
      * 0 = no movement, 1 = left, 2 = right
      */
     public int strafeMoveKey() {
-        int val = (int) cachedData.get(OFFSET_STRAFE_MOVE_KEY);
+        int val = (int) cachedData[OFFSET_STRAFE_MOVE_KEY];
         return val;
     }
 
@@ -89,7 +85,7 @@ public class Action implements AutoCloseable {
      * 0 = no action, 1 = attack, 2 = use item
      */
     public int attackUseItem() {
-        return (int) cachedData.get(OFFSET_ATTACK_USE_ITEM);
+        return (int) cachedData[OFFSET_ATTACK_USE_ITEM];
     }
 
     /**
@@ -98,12 +94,10 @@ public class Action implements AutoCloseable {
      * 0 - slot 0, 1 - slot 1
      */
     public int slotChange() {
-        return (int) cachedData.get(OFFSET_SLOT_CHANGE);
+        return (int) cachedData[OFFSET_SLOT_CHANGE];
     }
 
-    @Override
-    public void close() {
-        data.close();
-        cachedData.close();
+    public float[] data() {
+        return cachedData;
     }
 }

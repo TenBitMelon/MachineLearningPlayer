@@ -6,6 +6,7 @@ import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.BooleanControl
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.ButtonControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.TextControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
+import com.tenbitmelon.machinelearningplayer.environment.Action;
 import com.tenbitmelon.machinelearningplayer.environment.MinecraftEnvironment;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import com.tenbitmelon.machinelearningplayer.environment.StepResult;
@@ -160,7 +161,9 @@ public class EvaluationManager {
             LOGGER.info("Initial environment reset for evaluation...");
             environment.reset();
             resetResult = environment.getObservation();
-            nextObs = resetResult.tensor().to(device, torch.ScalarType.Float);
+            Tensor tensor = VectorStepResult.createObservationTensor(new Observation[]{resetResult});
+            nextObs = tensor.to(device, torch.ScalarType.Float);
+            tensor.close();
             evaluationStartTime = System.currentTimeMillis();
         }
 
@@ -195,7 +198,9 @@ public class EvaluationManager {
 
                 // Step environment
                 logText = "Stepping environment...";
-                environment.preTickStep(actionTensor);
+                float[] actionArray = new float[args.numEnvs * Action.ACTION_SPACE_SIZE];
+                actionTensor.data_ptr_float().get(actionArray);
+                environment.preTickStep(new Action(actionArray, 0));
                 actionTensor.close();
                 actionResult.close();
 
@@ -250,7 +255,7 @@ public class EvaluationManager {
                 if (nextObs != null) {
                     nextObs.close();
                 }
-                nextObs = observation.tensor().to(device, torch.ScalarType.Float);
+                nextObs = VectorStepResult.createObservationTensor(new Observation[]{observation}).to(device, torch.ScalarType.Float);
                 nextObs.retainReference();
 
                 // Update done flags

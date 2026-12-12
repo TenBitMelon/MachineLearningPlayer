@@ -10,13 +10,8 @@ public record StepResult(
     float myHealth,
     float targetHealth,
     LoggedStatistics stats
-) implements AutoCloseable {
+) {
     public int logicalOrTerminationAndTruncation() {
         return (terminated || truncated) ? 1 : 0;
-    }
-
-    @Override
-    public void close() {
-        observation.close();
     }
 }

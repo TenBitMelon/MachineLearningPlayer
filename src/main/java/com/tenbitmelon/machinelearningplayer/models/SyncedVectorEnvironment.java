@@ -2,6 +2,7 @@ package com.tenbitmelon.machinelearningplayer.models;
 
 import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
+import com.tenbitmelon.machinelearningplayer.environment.Action;
 import com.tenbitmelon.machinelearningplayer.environment.MinecraftEnvironment;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import com.tenbitmelon.machinelearningplayer.environment.StepResult;
@@ -66,11 +67,9 @@ public class SyncedVectorEnvironment {
         return new VectorResetResult(observations);
     }
 
-    public void preTickStep(Tensor action) {
-        // LOGGER.debug("Stepping in SyncedVectorEnvironment with action: {}", action);
-
+    public void preTickStep(float[] action) {
         for (int i = 0; i < numEnvs; i++) {
-            environments[i].preTickStep(action.get(i));
+            environments[i].preTickStep(new Action(action, i));
         }
     }
 
@@ -107,7 +106,7 @@ public class SyncedVectorEnvironment {
 
         NoGradGuard noGrad = new NoGradGuard();
 
-        Tensor observationTensor = createObservationTensor(observations).to(device, torch.ScalarType.Float);
+        Tensor observationTensor = VectorStepResult.createObservationTensor(observations).to(device, torch.ScalarType.Float);
 
         Tensor nextValuePreResetA = model.getValue(observationTensor, nextLstmState, zerosLikeNumEnvs);
         Tensor nextValuePreReset = nextValuePreResetA.reshape(-1); // (numEnvs,1) -> (numEnvs,)

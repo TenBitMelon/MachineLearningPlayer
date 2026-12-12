@@ -29,7 +29,6 @@ import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
-import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 import org.bytedeco.cuda.presets.cudnn;
 import org.bytedeco.cuda.presets.cupti;
@@ -77,7 +76,7 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
     }
 
     private WatchService watchService;
-    private BukkitTask watchTask;
+    private Thread watchThread;
 
     @Override
     public void onEnable() {
@@ -162,32 +161,40 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
         }.runTaskTimer(this, 0, 1);
 
 
+        Path pluginDir = getDataFolder().getParentFile().toPath();
         try {
-            Path pluginDir = getDataFolder().getParentFile().toPath();
             watchService = FileSystems.getDefault().newWatchService();
             pluginDir.register(watchService, StandardWatchEventKinds.ENTRY_MODIFY, StandardWatchEventKinds.ENTRY_CREATE);
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+        LOGGER.info("Watching plugin directory for changes: {}", pluginDir);
 
-        watchTask = new BukkitRunnable() {
-            @Override
-            public void run() {
-                try {
-                    WatchKey take;
-                    while ((take = watchService.take()) != null) {
-                        for (WatchEvent<?> pollEvent : take.pollEvents()) {
-                            Path context = (Path) pollEvent.context();
+        watchThread = new Thread(() -> {
+            try {
+                while (!Thread.currentThread().isInterrupted()) {
+                    WatchKey key = watchService.take();
+                    try {
+                        for (WatchEvent<?> event : key.pollEvents()) {
+                            Path context = (Path) event.context();
                             if (context.toString().endsWith(".jar")) {
                                 Bukkit.restart();
+                                return;
                             }
                         }
+                    } finally {
+                        key.reset();
                     }
-                } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
                 }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (ClosedWatchServiceException ignored) {
+                // Expected on disable when watchService.close() is called.
             }
-        }.runTaskLaterAsynchronously(this, 100);
+        }, "MLP-PluginDirWatcher");
+        watchThread.setDaemon(true);
+        watchThread.start();
+
     }
 
     @Override
@@ -196,11 +203,19 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
         TrainingManager.shutdown();
         EvaluationManager.shutdown();
 
-        watchTask.cancel();
-        try {
-            watchService.close();
-        } catch (IOException e) {
-            throw new RuntimeException(e);
+        if (watchService != null) {
+            try {
+                watchService.close();
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        }
+        if (watchThread != null) {
+            try {
+                watchThread.join(5000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         for (World world : Bukkit.getWorlds()) {

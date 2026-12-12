@@ -5,15 +5,9 @@ import org.bytedeco.pytorch.Tensor;
 
 import static com.tenbitmelon.machinelearningplayer.models.VectorStepResult.createObservationTensor;
 
-public record VectorResetResult(Observation[] observations) implements AutoCloseable {
+public record VectorResetResult(Observation[] observations) {
     public Tensor observationsTensor() {
-        return createObservationTensor(observations);
+        return VectorStepResult.createObservationTensor(observations);
     }
 
-    @Override
-    public void close() {
-        for (Observation observation : observations) {
-            observation.close();
-        }
-    }
 }

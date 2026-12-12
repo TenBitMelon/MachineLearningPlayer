@@ -138,16 +138,16 @@ public class Agent extends ServerPlayer {
 
         observationSectionControls.add(new TextControl(""));
         observationSectionControls.add(new TextControl("Latest Observation:"));
-        observationSectionControls.add(new TextControl("Pitch", tensorString(observation.pitch())));
-        observationSectionControls.add(new TextControl("Sprinting", tensorString(observation.sprinting())));
-        observationSectionControls.add(new TextControl("Sneaking", tensorString(observation.sneaking())));
-        observationSectionControls.add(new TextControl("On Ground", tensorString(observation.onGround())));
-        observationSectionControls.add(new TextControl("Opponent Vec", tensorString(observation.opponentDirectionVec())));
-        observationSectionControls.add(new TextControl("Opponent Distance", tensorString(observation.opponentDistance())));
-        observationSectionControls.add(new TextControl("Opponent Velocity Vec", tensorString(observation.opponentVelocityVec())));
-        observationSectionControls.add(new TextControl("Opponent Look Direction Vec", tensorString(observation.opponentLookDirectionVec())));
-        observationSectionControls.add(new TextControl("Attack Cooldown", tensorString(observation.attackCooldown())));
-        observationSectionControls.add(new TextControl("Health", this.getHealth() + "/" + this.getMaxHealth()));
+        // observationSectionControls.add(new TextControl("Pitch", tensorString(observation.pitch())));
+        // observationSectionControls.add(new TextControl("Sprinting", tensorString(observation.sprinting())));
+        // observationSectionControls.add(new TextControl("Sneaking", tensorString(observation.sneaking())));
+        // observationSectionControls.add(new TextControl("On Ground", tensorString(observation.onGround())));
+        // observationSectionControls.add(new TextControl("Opponent Vec", tensorString(observation.opponentDirectionVec())));
+        // observationSectionControls.add(new TextControl("Opponent Distance", tensorString(observation.opponentDistance())));
+        // observationSectionControls.add(new TextControl("Opponent Velocity Vec", tensorString(observation.opponentVelocityVec())));
+        // observationSectionControls.add(new TextControl("Opponent Look Direction Vec", tensorString(observation.opponentLookDirectionVec())));
+        // observationSectionControls.add(new TextControl("Attack Cooldown", tensorString(observation.attackCooldown())));
+        // observationSectionControls.add(new TextControl("Health", this.getHealth() + "/" + this.getMaxHealth()));
 
 
         for (Control control : observationSectionControls) {
