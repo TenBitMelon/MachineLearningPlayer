@@ -6,6 +6,7 @@ import com.tenbitmelon.machinelearningplayer.debugger.Logger;
 import com.tenbitmelon.machinelearningplayer.models.EvaluationManager;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import io.papermc.paper.command.brigadier.Commands;
+import io.papermc.paper.event.entity.EntityMoveEvent;
 import io.papermc.paper.event.player.PlayerFailMoveEvent;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import net.kyori.adventure.text.Component;
@@ -14,18 +15,22 @@ import net.minecraft.world.entity.LivingEntity;
 import org.bukkit.*;
 import org.bukkit.craftbukkit.entity.CraftEntity;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
+import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerVelocityEvent;
 import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.Vector;
 import org.bytedeco.cuda.presets.cudnn;
 import org.bytedeco.cuda.presets.cupti;
 import org.bytedeco.javacpp.Loader;
@@ -35,6 +40,9 @@ import org.bytedeco.openblas.presets.openblas;
 import org.bytedeco.pytorch.presets.torch;
 import org.bytedeco.pytorch.presets.torch_cuda;
 import org.slf4j.event.Level;
+
+import java.io.IOException;
+import java.nio.file.*;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class MachineLearningPlayer extends JavaPlugin implements Listener {
@@ -67,6 +75,9 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
         Loader.load(torch.class);
         Loader.load(torch_cuda.class);
     }
+
+    private WatchService watchService;
+    private BukkitTask watchTask;
 
     @Override
     public void onEnable() {
@@ -149,6 +160,34 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
                 TrainingManager.trainingStep();
             }
         }.runTaskTimer(this, 0, 1);
+
+
+        try {
+            Path pluginDir = getDataFolder().getParentFile().toPath();
+            watchService = FileSystems.getDefault().newWatchService();
+            pluginDir.register(watchService, StandardWatchEventKinds.ENTRY_MODIFY, StandardWatchEventKinds.ENTRY_CREATE);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+
+        watchTask = new BukkitRunnable() {
+            @Override
+            public void run() {
+                try {
+                    WatchKey take;
+                    while ((take = watchService.take()) != null) {
+                        for (WatchEvent<?> pollEvent : take.pollEvents()) {
+                            Path context = (Path) pollEvent.context();
+                            if (context.toString().endsWith(".jar")) {
+                                Bukkit.restart();
+                            }
+                        }
+                    }
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
+                }
+            }
+        }.runTaskLaterAsynchronously(this, 100);
     }
 
     @Override
@@ -156,6 +195,13 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
         Debugger.stop();
         TrainingManager.shutdown();
         EvaluationManager.shutdown();
+
+        watchTask.cancel();
+        try {
+            watchService.close();
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
 
         for (World world : Bukkit.getWorlds()) {
             for (Entity entity : world.getEntities()) {

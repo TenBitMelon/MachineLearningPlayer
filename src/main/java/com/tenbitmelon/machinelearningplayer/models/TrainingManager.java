@@ -17,6 +17,9 @@ import org.bytedeco.pytorch.cuda.DeviceStats;
 import org.bytedeco.pytorch.global.torch;
 import org.bytedeco.pytorch.global.torch_cuda;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.CURRENT_MODE;
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER;
 
@@ -25,6 +28,7 @@ public class TrainingManager {
     private static final Scalar SCALAR_ONE = new Scalar(1.0);
     private static final Scalar SCALAR_1E_8 = new Scalar(1e-8);
     private static final Scalar SCALAR_0_5 = new Scalar(0.5);
+    private static final Map<String, Object> logMap = new HashMap<>();
     static public boolean runTraining = false;
     static public boolean sprint = false;
     public static Device device;
@@ -99,8 +103,6 @@ public class TrainingManager {
     private static boolean needsPostTickStep = false;
     private static int numTerminations = 0;
     private static int numTruncations = 0;
-    private static LoggedStatistics loggedStats;
-
 
     public static void setup() {
         // TODO: torch.cuda.amp.autocast for mixed precision training
@@ -363,7 +365,6 @@ public class TrainingManager {
         // Reset iteration stats
         numTerminations = 0;
         numTruncations = 0;
-        loggedStats = new LoggedStatistics();
         /*
         initial_lstm_state = (next_lstm_state[0].clone(), next_lstm_state[1].clone())
          */
@@ -542,7 +543,21 @@ public class TrainingManager {
 
         numTerminations += stepResult.numTerminations();
         numTruncations += stepResult.numTruncations();
-        loggedStats.add(stepResult.stats());
+
+        logMap.put("num_terminations", numTerminations);
+        logMap.put("num_truncations", numTruncations);
+
+        logMap.put("bow_selected_steps", stepResult.stats().bowSelectedSteps());
+        logMap.put("bow_drawing_steps", stepResult.stats().bowDrawingSteps());
+        logMap.put("bow_fully_drawn_steps", stepResult.stats().bowFullyDrawnSteps());
+        logMap.put("shield_using_steps", stepResult.stats().shieldUsingSteps());
+        logMap.put("damage_dealt", stepResult.stats().damageDealt());
+        logMap.put("damage_taken", stepResult.stats().damageTaken());
+        logMap.put("damage_blocked", stepResult.stats().damageBlocked());
+        logMap.put("arrows_fired", stepResult.stats().arrowsFired());
+        logMap.put("arrows_hit", stepResult.stats().arrowsHit());
+        logMap.put("avg_hp_diff_on_terminate", stepResult.stats().avgHpDiffOnTerminate());
+        logMap.put("avg_distance_between", stepResult.stats().avgDistanceBetween());
 
         stepResult.close();
 
@@ -981,6 +996,7 @@ public class TrainingManager {
 
             Scalar approxKLScalar = approxKlTensor.item();
             approxKl = approxKLScalar.toDouble();
+            logMap.put("approx_kl", approxKl);
             approxKLScalar.close();
             approxKlTensor.close();
 
@@ -1025,26 +1041,27 @@ public class TrainingManager {
                 div.close();
                 item.close();
             }
+            logMap.put("explained_variance", explainedVar);
 
             try (PointerScope scopeLogger = new PointerScope()) {
                 Scalar oldApproxKlScalar = oldApproxKlTensor.item();
-                double oldApproxKl = oldApproxKlScalar.toDouble();
+                logMap.put("old_approx_kl", oldApproxKlScalar.toDouble());
                 oldApproxKlScalar.close();
                 Scalar vLossScalar = vLossTensor.item();
-                double vLoss = vLossScalar.toDouble();
+                logMap.put("value_loss", vLossScalar.toDouble());
                 vLossScalar.close();
                 Scalar pgLossScalar = pgLossTensor.item();
-                double pgLoss = pgLossScalar.toDouble();
+                logMap.put("policy_loss", pgLossScalar.toDouble());
                 pgLossScalar.close();
                 Scalar entropyLossScalar = entropyLossTensor.item();
-                double entropyLoss = entropyLossScalar.toDouble();
+                logMap.put("entropy_loss", entropyLossScalar.toDouble());
                 entropyLossScalar.close();
                 Scalar clipFracScalar = clipFracTensor.item();
                 double clipFracAccum = clipFracScalar.toDouble();
                 clipFracScalar.close();
 
                 OptimizerOptions options = optimizer.param_groups().get(0).options();
-                double learningRate = options.get_lr();
+                logMap.put("learning_rate", options.get_lr());
                 options.close();
 
                 double clipFrac = numClipFracs > 0 ? clipFracAccum / numClipFracs : 0;
@@ -1052,6 +1069,11 @@ public class TrainingManager {
                 double sps = ((args.numSteps) / iterationTime);
                 double averageRewards = rewards.mean().item().toDouble();
                 double totalRewards = rewards.sum().item().toDouble();
+                logMap.put("clip_fraction", clipFrac);
+                logMap.put("iteration_time", iterationTime);
+                logMap.put("steps_per_second", sps);
+                logMap.put("average_rewards", averageRewards);
+                logMap.put("total_rewards", totalRewards);
 
                 DeviceStats torchStats = torch_cuda.getAllocator().getDeviceStats(device.index());
                 Stat allocatedBytes = torchStats.allocated_bytes();
@@ -1059,40 +1081,33 @@ public class TrainingManager {
                 Stat activeBytes = torchStats.active_bytes();
                 long heapUsed = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
 
-                trainingLogger.logStep(
-                    iteration,
-                    learningRate,
-                    vLoss,
-                    pgLoss,
-                    entropyLoss,
-                    oldApproxKl,
-                    approxKl,
-                    clipFrac,
-                    explainedVar,
-                    iterationTime,
-                    sps,
-                    numTerminations,
-                    numTruncations,
-                    averageRewards,
-                    totalRewards,
-                    loggedStats.bowSelectedSteps(),
-                    loggedStats.bowDrawingSteps(),
-                    loggedStats.bowFullyDrawnSteps(),
-                    loggedStats.shieldUsingSteps(),
-                    loggedStats.damageDealt(),
-                    loggedStats.damageTaken(),
-                    loggedStats.damageBlocked(),
-                    loggedStats.arrowsFired(),
-                    loggedStats.arrowsHit(),
-                    loggedStats.avgHpDiffOnTerminate(),
-                    loggedStats.avgDistanceBetween(),
-                    allocatedBytes.current(),
-                    reservedBytes.current(),
-                    activeBytes.current(),
-                    Pointer.physicalBytes(),
-                    Pointer.totalCount(),
-                    heapUsed
-                );
+                logMap.put("torch_allocated_bytes_current", allocatedBytes.current());
+                logMap.put("torch_reserved_bytes_current", reservedBytes.current());
+                logMap.put("torch_active_bytes_current", activeBytes.current());
+                logMap.put("javacpp_physical_bytes", Pointer.physicalBytes());
+                logMap.put("javacpp_pointer_count", Pointer.totalCount());
+                logMap.put("java_heap_used", heapUsed);
+
+                trainingLogger.logStep(logMap);
+                // long gpuMemUsedNvidia,
+                // long gpuMemTotalNvidia,
+                // int gpuUtilNvidia,
+                // int gpuTempNvidia,
+                // long torchAllocatedBytesPeak,
+                // long torchReservedBytesPeak,
+                // long torchActiveBytesPeak,
+                // long torchInactiveSplitBytesCurrent,
+                // long torchInactiveSplitBytesPeak,
+                // long torchRequestedBytesCurrent,
+                // long torchRequestedBytesPeak,
+                // long torchNumAllocRetries,
+                // long torchNumOoms,
+                // long javaCppRegisteredBytes,
+                // long javaCppRegisteredCount,
+                // long osAvailablePhysicalBytes,
+                // long osTotalPhysicalBytes,
+                // boolean javaCppDeallocatorThreadAlive
+                logMap.clear();
             } catch (Exception e) {
                 LOGGER.error("Failed to log training metrics: {}", e.getMessage());
             }
@@ -1131,6 +1146,7 @@ public class TrainingManager {
         historicalOpponents.capture(model, iteration +
             (args.startingCheckpoint == null ? 0 : args.startingCheckpoint - 1));
         iteration++;
+        logMap.put("iteration", iteration);
 
         if (args.checkpointInterval > 0 && iteration % args.checkpointInterval == 0) {
             model.saveCheckpoint(iteration);

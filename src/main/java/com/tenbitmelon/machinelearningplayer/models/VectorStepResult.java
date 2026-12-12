@@ -6,9 +6,11 @@ import org.bytedeco.pytorch.Tensor;
 import org.bytedeco.pytorch.TensorVector;
 import org.bytedeco.pytorch.global.torch;
 
+import javax.annotation.Nullable;
+
 public record VectorStepResult(Observation[] observations, float[] rewards, boolean[] terminated,
                                boolean[] truncated, LoggedStatistics stats,
-                               Tensor nextValuePreReset) implements AutoCloseable {
+                               @Nullable Tensor nextValuePreReset) implements AutoCloseable {
     static Tensor createObservationTensor(Observation[] observations) {
         TensorVector tensorVector = new TensorVector();
         for (Observation observation : observations) {

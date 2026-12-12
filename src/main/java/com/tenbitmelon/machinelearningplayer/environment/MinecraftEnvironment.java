@@ -7,6 +7,7 @@ import com.tenbitmelon.machinelearningplayer.agent.EntityPlayerActionPack;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
@@ -45,6 +46,8 @@ public class MinecraftEnvironment {
     private final int[][] heightMap = new int[32][32];
     public Agent agent;
     public LivingEntity targetEntity;
+    public Tensor lastAction;
+
     // TextWindow environmentLog;
     private int currentStep = 0;
     private float lastKnownTargetHealth = 0.0f;
@@ -241,22 +244,34 @@ public class MinecraftEnvironment {
 
         // Opponent velocity
         Vec3 opponentVelocity = targetEntity.getDeltaMovement();
+        opponentVelocity = opponentVelocity.multiply(4.0, 1.0, 4.0); // falling from 15 blocks is 26.41 m/s (8 blocks is 20.95 m/s, 1 m/t)
         opponentVelocity = opponentVelocity.yRot(yawRadians);
 
         // Opponent look direction in agent-local angle space (forward relative to the agent)
         Vec3 opponentLookDirectionLocalSpace = targetEntity.getLookAngle().yRot(yawRadians);
 
+        // Opponent state
+        float opponentSlot = targetEntity instanceof ServerPlayer serverPlayer ? serverPlayer.getInventory().getSelectedSlot() : 0;
+        boolean opponentSprinting = targetEntity.isSprinting();
+        boolean opponentSneaking = targetEntity.isCrouching();
+        boolean opponentOnGround = targetEntity.onGround();
+
+        float opponentInvulnerability = targetEntity.invulnerableTime / 20.0f;
+
         // My Velocity
         Vec3 agentVelocity = agent.getDeltaMovement();
-        // TODO: Normalize based on max expected velocity
-        agentVelocity = agentVelocity.multiply(1.0 / 5.0, 1.0 / 20.0, 1.0 / 5.0); // falling from 15 blocks is 26.41 m/s (8 blocks is 20.95 m/s)
+        agentVelocity = agentVelocity.multiply(4.0, 1.0, 4.0); // falling from 15 blocks is 26.41 m/s (8 blocks is 20.95 m/s, 1 m/t)
         agentVelocity = agentVelocity.yRot(yawRadians);
 
         // Attack cooldown
         float attackStrengthTicker = agent.getAttackStrengthScale(0.0f); // not actually attack cooldown, but it's the damage scaling that I assume is 0-1
 
+        // Use duration
+        float useDuration = (float) Math.clamp(ticksActionUse / 20.0, 0f, 1f);
+
         // My health
         float myHealth = agent.getHealth() / agent.getMaxHealth();
+        float myInvulnerability = agent.invulnerableTime / 20.0f;
 
         // Local height map rotated relative to the agent's orientation, centered on the agent, and normalized by an expected max relative height difference (e.g. 10 blocks)
         float[] localHeightMap = new float[Observation.SIZE_LOCAL_HEIGHT_MAP];
@@ -286,14 +301,22 @@ public class MinecraftEnvironment {
             agent.actionPack.sprinting,
             agent.actionPack.sneaking,
             agent.onGround,
-            attackStrengthTicker,
             myHealth,
+            myInvulnerability,
+            attackStrengthTicker,
+            useDuration,
             agentVelocity,
             opponentDirectionLocalSpace,
             opponentDistance,
             opponentVelocity,
             opponentLookDirectionLocalSpace,
-            localHeightMap
+            opponentSlot,
+            opponentSprinting,
+            opponentSneaking,
+            opponentOnGround,
+            opponentInvulnerability,
+            localHeightMap,
+            lastAction
         );
 
         agent.displayObservation(observation);
@@ -310,6 +333,7 @@ public class MinecraftEnvironment {
             throw new IllegalArgumentException("Initial episode step must be within the episode limit");
         }
         this.currentStep = initialStep;
+        this.lastAction = null;
 
         // int[] coords = szudzikUnpairing(this.environmentId / 2);
         // generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 1);
@@ -363,6 +387,9 @@ public class MinecraftEnvironment {
 
     public void preTickStep(Tensor actionTensor) {
         Action action = new Action(actionTensor);
+        if (lastAction != null) lastAction.close();
+        lastAction = actionTensor.clone();
+        lastAction.retainReference();
 
         this.currentStep++;
         agent.actionPack.stopMovement();

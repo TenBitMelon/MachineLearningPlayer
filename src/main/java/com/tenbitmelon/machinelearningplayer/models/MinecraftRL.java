@@ -61,12 +61,12 @@ public class MinecraftRL extends Module {
 
         TanhImpl convTanh1 = new TanhImpl();
         localHeightmapConv.push_back("height_conv_tanh1", convTanh1);
+        
+        FlattenImpl flatten = new FlattenImpl();
+        localHeightmapConv.push_back("height_conv_flatten", flatten);
 
         int observationHeightSizeOut = 16;
         int observationHeightSizeIn = 4 * 5 * 5; // 4 channels, 5x5 output from conv2d
-
-        FlattenImpl flatten = new FlattenImpl();
-        localHeightmapConv.push_back("height_conv_flatten", flatten);
 
         LinearImpl convLinear = createLinearLayer(observationHeightSizeIn, observationHeightSizeOut, device, initializeWeights);
         localHeightmapConv.push_back("height_conv_linear", convLinear);

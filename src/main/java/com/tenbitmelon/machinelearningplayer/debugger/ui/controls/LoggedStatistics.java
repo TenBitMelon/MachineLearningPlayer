@@ -17,22 +17,6 @@ public final class LoggedStatistics {
 
     public LoggedStatistics() {}
 
-    public void reset() {
-        bowSelectedSteps = null;
-        bowDrawingSteps = null;
-        bowFullyDrawnSteps = null;
-        shieldUsingSteps = null;
-        damageDealt = null;
-        damageTaken = null;
-        damageBlocked = null;
-        arrowsFired = null;
-        arrowsHit = null;
-        hpDiffOnTerminate = null;
-        numHpDiffs = 0;
-        distanceBetween = null;
-        numDistances = 0;
-    }
-
     public void add(LoggedStatistics stats) {
         if (stats.bowSelectedSteps != null) addBowSelectedSteps(stats.bowSelectedSteps);
         if (stats.bowDrawingSteps != null) addBowDrawingSteps(stats.bowDrawingSteps);
