@@ -17,6 +17,7 @@ import org.bytedeco.pytorch.cuda.DeviceStats;
 import org.bytedeco.pytorch.global.torch;
 import org.bytedeco.pytorch.global.torch_cuda;
 
+import javax.annotation.Nullable;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -92,6 +93,7 @@ public class TrainingManager {
     /** Shape: [numEnvs] */
     private static Tensor nextTruncation;
     /** Shape: [numEnvs] */
+    @Nullable
     private static Tensor nextValuePreReset;
     /** Shape: [numEnvs] */
     private static Tensor nextDone;
@@ -465,7 +467,7 @@ public class TrainingManager {
         terminationViews[step].copy_(nextTermination);
         truncationViews[step].copy_(nextTruncation);
         doneViews[step].copy_(nextDone);
-        valuePreResetViews[step].copy_(nextValuePreReset);
+        if (nextValuePreReset != null) valuePreResetViews[step].copy_(nextValuePreReset);
 
         /*
         with torch.no_grad():
@@ -563,9 +565,9 @@ public class TrainingManager {
         }
         stepRewards.close();
 
-        nextValuePreReset.close();
+        if (nextValuePreReset != null) nextValuePreReset.close();
         nextValuePreReset = stepResult.nextValuePreReset();
-        nextValuePreReset.retainReference();
+        if (nextValuePreReset != null) nextValuePreReset.retainReference();
 
         numTerminations += stepResult.numTerminations();
         numTruncations += stepResult.numTruncations();
@@ -642,7 +644,7 @@ public class TrainingManager {
             if (t == args.numSteps - 1) {
                 terminated = nextTermination;
                 truncated = nextTruncation;
-                valueTrunc = nextValuePreReset;
+                valueTrunc = nextValuePreReset == null ? zerosLikeNumEnvs : nextValuePreReset;
                 valueNormal = nextValue;
             } else {
                 terminated = terminations.get(t + 1);

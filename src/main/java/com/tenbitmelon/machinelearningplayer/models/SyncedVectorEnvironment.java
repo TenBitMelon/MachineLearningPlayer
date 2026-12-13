@@ -13,9 +13,11 @@ import org.bytedeco.pytorch.global.torch;
 
 import java.util.Arrays;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.IntStream;
 
 import static com.tenbitmelon.machinelearningplayer.models.TrainingManager.zerosLikeNumEnvs;
 import static com.tenbitmelon.machinelearningplayer.models.VectorStepResult.createObservationTensor;
+import static com.tenbitmelon.machinelearningplayer.util.Utils.tensorString;
 
 public class SyncedVectorEnvironment {
 
@@ -80,6 +82,7 @@ public class SyncedVectorEnvironment {
 
         boolean[] terminated = new boolean[numEnvs];
         boolean[] truncated = new boolean[numEnvs];
+        boolean anyTruncated = false;
 
         LoggedStatistics stats = new LoggedStatistics();
 
@@ -99,20 +102,41 @@ public class SyncedVectorEnvironment {
 
             assert terminated[i] == terminated[i + 1] : "Terminated flags do not match for opposite environments";
             assert truncated[i] == truncated[i + 1] : "Truncated flags do not match for opposite environments";
+            anyTruncated |= truncated[i];
 
             observations[i] = stepResult.observation();
             observations[i + 1] = oppositeStepResult.observation();
         }
+        
+        Tensor nextValuePreReset = null;
+        if (anyTruncated) {
 
-        NoGradGuard noGrad = new NoGradGuard();
+            long[] pickedIndices = IntStream.range(0, numEnvs)
+                .filter(i -> truncated[i])
+                .asLongStream()
+                .toArray();
 
-        Tensor observationTensor = VectorStepResult.createObservationTensor(observations).to(device, torch.ScalarType.Float);
+            Observation[] picked = Arrays.stream(pickedIndices)
+                .mapToObj(i -> observations[(int) i])
+                .toArray(Observation[]::new);
 
-        Tensor nextValuePreResetA = model.getValue(observationTensor, nextLstmState, zerosLikeNumEnvs);
-        Tensor nextValuePreReset = nextValuePreResetA.reshape(-1); // (numEnvs,1) -> (numEnvs,)
-        nextValuePreResetA.close();
+            if (picked.length > 0) {
+                NoGradGuard noGrad = new NoGradGuard();
+                Tensor indices = torch.tensor(pickedIndices)
+                    .to(device, torch.ScalarType.Long);
 
-        noGrad.close();
+                Tensor observationTensor = VectorStepResult.createObservationTensor(picked).to(device, torch.ScalarType.Float);
+                MinecraftRL.LSTMState pickedLSTMState = nextLstmState.reshapeForPickedEnvs(truncated);
+                Tensor zerosLikePicked = zerosLikeNumEnvs.narrow(0, 0, picked.length);
+
+                Tensor nextValuePreResetA = model.getValue(observationTensor, pickedLSTMState, zerosLikePicked);
+                nextValuePreReset = zerosLikeNumEnvs.index_copy(0, indices, nextValuePreResetA.reshape(-1)); // (numEnvs,1) -> (numEnvs,)
+                nextValuePreResetA.close();
+
+                noGrad.close();
+            }
+        }
+
 
         for (int i = 0; i < numEnvs; i += 2) {
             if (terminated[i] || truncated[i]) {

@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER;
 import static com.tenbitmelon.machinelearningplayer.environment.Action.OFFSET_LOOK_CHANGE;
 import static com.tenbitmelon.machinelearningplayer.environment.Action.SIZE_LOOK_CHANGE;
+import static com.tenbitmelon.machinelearningplayer.util.Utils.tensorString;
 
 public class MinecraftRL extends Module {
 
@@ -61,7 +62,7 @@ public class MinecraftRL extends Module {
 
         TanhImpl convTanh1 = new TanhImpl();
         localHeightmapConv.push_back("height_conv_tanh1", convTanh1);
-        
+
         FlattenImpl flatten = new FlattenImpl();
         localHeightmapConv.push_back("height_conv_flatten", flatten);
 
@@ -723,6 +724,21 @@ public class MinecraftRL extends Module {
         public void copy_(LSTMState lstmState) {
             this.hiddenState.copy_(lstmState.hiddenState());
             this.cellState.copy_(lstmState.cellState());
+        }
+
+        public LSTMState reshapeForPickedEnvs(boolean[] picked) {
+            byte[] bytes = new byte[picked.length];
+            for (int i = 0; i < picked.length; i++) {
+                bytes[i] = (byte) (picked[i] ? 1 : 0);
+            }
+
+            Tensor pickedTensor = torch.tensor(bytes).to(this.hiddenState.device(), torch.ScalarType.Bool);
+            Tensor indices = pickedTensor.nonzero().squeeze(1);
+
+            Tensor pickedHidden = this.hiddenState.index_select(1, indices);
+            Tensor pickedCell = this.cellState.index_select(1, indices);
+            pickedTensor.close();
+            return new LSTMState(pickedHidden, pickedCell);
         }
     }
 

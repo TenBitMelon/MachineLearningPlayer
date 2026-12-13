@@ -86,9 +86,23 @@ which do not exist anymore.
    This is my current `run.bat` script:
    ```bat
    @echo off
+   setlocal EnableExtensions DisableDelayedExpansion
    
    REM Adding native library paths for JavaCPP (adjust paths as necessary)
-   set "PATH=C:\Users\Aidan\.javacpp\cache\cuda-12.9-9.10-1.5.12-20250612.145546-3-windows-x86_64.jar\org\bytedeco\cuda\windows-x86_64;C:\Users\Aidan\.javacpp\cache\MachineLearningPlayer-1.0.0-SNAPSHOT.jar\org\bytedeco\pytorch\windows-x86_64;C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9\extras\CUPTI\lib64;%PATH%"
+   REM Restarted Java processes inherit PATH. Add only missing complete entries.
+   REM Use delayed expansion and SET output to avoid expanding PATH into a command.
+   setlocal EnableDelayedExpansion
+   for %%D in (
+       "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9\extras\CUPTI\lib64"
+       "C:\Users\Aidan\.javacpp\cache\MachineLearningPlayer-1.0.0-SNAPSHOT.jar\org\bytedeco\pytorch\windows-x86_64"
+       "C:\Users\Aidan\.javacpp\cache\cuda-12.9-9.10-1.5.12-20250612.145546-3-windows-x86_64.jar\org\bytedeco\cuda\windows-x86_64"
+   ) do (
+       set "_MLP_SEARCH_PATH=;!PATH!;"
+       set _MLP_SEARCH_PATH | "%SystemRoot%\System32\find.exe" /i ";%%~D;" >nul
+       if errorlevel 1 set "PATH=%%~D;!PATH!"
+   )
+   set "_MLP_SEARCH_PATH="
+   setlocal DisableDelayedExpansion
    
    REM Configure the JVM options for memory management and logging
    java -Dorg.bytedeco.javacpp.maxbytes=5G -Dorg.bytedeco.javacpp.maxphysicalbytes=10G -Xmx2G -DIReallyKnowWhatIAmDoingISwear -XX:ErrorFile=./hs_err_pid%p.log -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=./dumps -XX:+UnlockDiagnosticVMOptions -XX:+LogVMOutput -XX:LogFile=./jvmlog.%p.log -jar paper-1.21.5-101.jar nogui
