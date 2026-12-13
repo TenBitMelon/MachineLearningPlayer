@@ -6,7 +6,6 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.TextDecoration;
-import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.apache.commons.lang3.tuple.MutableTriple;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -23,7 +22,7 @@ import java.util.UUID;
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
 
 public abstract class Control {
-    public static final float DISPLAY_PIXEL_WIDTH = (1f / 38f);
+    public static final float DISPLAY_PIXEL_WIDTH = (1f / 40f);
     private final HashMap<UUID, ClickEvent> interactionEntityToClickEvent = new HashMap<>();
     private final HashMap<UUID, Interaction> uuidToInteraction = new HashMap<>();
     public Component label;
@@ -37,62 +36,42 @@ public abstract class Control {
     }
 
     public int getLabelWidth() {
-        return Utils.stringWidth(PlainTextComponentSerializer.plainText().serialize(this.renderLabel()));
+        return Utils.componentWidth(this.renderLabel());
     }
 
     public abstract @NotNull Component renderValue();
 
     public int getValueWidth() {
-        return Utils.stringWidth(PlainTextComponentSerializer.plainText().serialize(this.renderValue()));
+        return Utils.componentWidth(this.renderValue());
     }
 
-    public @NotNull Component placeAndRender(int longestLabel, int longestValue, int line, Vector3d position, double direction) {
-        TextComponent.Builder builder = Component.text();
+    public @NotNull Component renderRow(Component renderedLabel, Component renderedValue, int valueColumn) {
+        int gapWidth = Math.max(0, valueColumn - Utils.componentWidth(renderedLabel));
+        // Combination of 4 & 5 pixel spacers or a combination of 2 & 3 pixel spacers
+        char filler = gapWidth >= 12 ? ' ' : '.';
+        int advance = filler == ' ' ? 4 : 2;
+        if (gapWidth == 1) gapWidth = 2;
+        
+        int boldCount = gapWidth % advance;
+        int normalCount = gapWidth / advance - boldCount;
+        return Component.text()
+            .append(renderedLabel)
+            .append(Component.text(String.valueOf(filler).repeat(normalCount)).decoration(TextDecoration.BOLD, false))
+            .append(Component.text(String.valueOf(filler).repeat(boldCount)).decoration(TextDecoration.BOLD, true))
+            .append(renderedValue)
+            .build();
+    }
 
-        int lineWidth = longestLabel + longestValue + 1; // +1 for the left pad in text displays
-        int gapWidth = longestLabel - getLabelWidth();
-
-        builder.append(this.renderLabel());
-
-        int numSpaces = 0;
-        int remainingPixels = 0;
-        char fillerChar = ' ';
-
-        if (gapWidth >= 12) {
-            //     Combination of 4 & 5 pixel spacers
-            numSpaces = gapWidth / 4;
-            remainingPixels = gapWidth % 4;
-        } else if (gapWidth >= 2) {
-            //     Combination of 2 & 3 pixel spacers
-            fillerChar = '.';
-            numSpaces = gapWidth / 2;
-            remainingPixels = gapWidth % 2;
-        } else {
-            //     Single pixel spacer
-            fillerChar = '.';
-            numSpaces = 1;
-        }
-
-        numSpaces -= remainingPixels;
-
-        builder
-            .append(Component.text(String.valueOf(fillerChar).repeat(numSpaces)))
-            .append(Component.text(String.valueOf(fillerChar).repeat(remainingPixels)).decoration(TextDecoration.BOLD, true));
-
-        Component component = this.renderValue();
-        List<MutableTriple<Integer, Integer, ClickEvent>> clickEvents = Utils.findClickEvents(component);
-
+    public void placeInteractions(Component renderedRow, int lineWidth, int line, Vector3d position, double direction) {
+        List<MutableTriple<Integer, Integer, ClickEvent>> clickEvents = Utils.findClickEvents(renderedRow);
         if (clickEvents != null && !clickEvents.isEmpty()) {
-            updateInteractionEntities(clickEvents, longestLabel, lineWidth, position, direction, line);
+            updateInteractionEntities(clickEvents, lineWidth, position, direction, line);
         } else {
             clearAllInteractions();
         }
-
-        builder.append(component);
-        return builder.build();
     }
 
-    private void updateInteractionEntities(List<MutableTriple<Integer, Integer, ClickEvent>> clickEvents, int longestLabel, int lineWidth, Vector3d position, double direction, int line) {
+    private void updateInteractionEntities(List<MutableTriple<Integer, Integer, ClickEvent>> clickEvents, int lineWidth, Vector3d position, double direction, int line) {
         int neededInteractions = clickEvents.size();
         int currentInteractions = interactionEntityToClickEvent.size();
         ArrayList<UUID> uuids = new ArrayList<>(interactionEntityToClickEvent.keySet());
@@ -106,7 +85,8 @@ public abstract class Control {
             float interactionWidth = (clickEvent.getMiddle() - clickEvent.getLeft()) * DISPLAY_PIXEL_WIDTH;
 
 
-            updateInteractionPosition(interaction, clickEvent, longestLabel, lineWidth, position, direction, line, interactionWidth);
+            interaction.setInteractionWidth(interactionWidth);
+            updateInteractionPosition(interaction, clickEvent, lineWidth, position, direction, line, interactionWidth);
         }
 
         // Create new interactions if we need more
@@ -117,11 +97,11 @@ public abstract class Control {
 
                 Interaction interaction = new InteractionBuilder(WORLD)
                     .width(interactionWidth)
-                    .height(0.25f)
+                    .height(9 * DISPLAY_PIXEL_WIDTH)
                     .build();
                 interaction.setResponsive(true);
 
-                updateInteractionPosition(interaction, clickEvent, longestLabel, lineWidth, position, direction, line, interactionWidth);
+                updateInteractionPosition(interaction, clickEvent, lineWidth, position, direction, line, interactionWidth);
 
                 UUID interactionId = interaction.getUniqueId();
                 uuidToInteraction.put(interactionId, interaction);
@@ -131,6 +111,7 @@ public abstract class Control {
         // Remove excess interactions if we have too many
         else if (neededInteractions < currentInteractions) {
             for (int i = currentInteractions - 1; i >= neededInteractions; i--) {
+                interactionEntityToClickEvent.remove(uuids.get(i));
                 Interaction interaction = uuidToInteraction.remove(uuids.get(i));
                 if (interaction != null) {
                     interaction.remove();
@@ -139,11 +120,11 @@ public abstract class Control {
         }
     }
 
-    private void updateInteractionPosition(Interaction interaction, MutableTriple<Integer, Integer, ClickEvent> clickEvent, int longestLabel, int lineWidth, Vector3d position, double direction, int line, float interactionWidth) {
+    private void updateInteractionPosition(Interaction interaction, MutableTriple<Integer, Integer, ClickEvent> clickEvent, int lineWidth, Vector3d position, double direction, int line, float interactionWidth) {
         Vector3d planarPosition = new Vector3d(
-            -(lineWidth / 2.0 * (1f / 40f)) + ((longestLabel + clickEvent.getLeft()) * (1f / 40f)) + (interactionWidth / 2f),
-            line * 0.25f,
-            -(interactionWidth / 2f)
+            (1 - lineWidth / 2.0 + clickEvent.getLeft()) * DISPLAY_PIXEL_WIDTH + interactionWidth / 2f,
+            (line - 1) * 10 * DISPLAY_PIXEL_WIDTH,
+            -interactionWidth / 2f
         );
 
         double angle = Math.toRadians(-direction + 180);

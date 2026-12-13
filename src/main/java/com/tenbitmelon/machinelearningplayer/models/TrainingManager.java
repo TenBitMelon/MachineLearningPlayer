@@ -1033,7 +1033,7 @@ public class TrainingManager {
 
         }
 
-        LOGGER.info("==================== Finished Epoch for Iteration:      {} ====================", iteration - 1);
+        LOGGER.info("==================== Finished Epoch for Iteration:   {}, Pointers:   {} ====================", iteration - 1, Pointer.totalCount());
 
         if (!args.featureFlags.contains(ExperimentConfig.FeatureFlag.MINIMAL_LOGGING)) {
 

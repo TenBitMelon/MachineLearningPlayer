@@ -3,7 +3,7 @@ package com.tenbitmelon.machinelearningplayer.util;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
-import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.apache.commons.lang3.tuple.MutableTriple;
 import org.bytedeco.pytorch.Tensor;
 
@@ -217,6 +217,31 @@ public class Utils {
         return string.chars().map(i -> characterWidth((char) i)).sum();
     }
 
+    public static int componentWidth(Component component) {
+        return componentWidth(component, false);
+    }
+
+    private static int componentWidth(Component component, boolean inheritedBold) {
+        boolean bold = isBold(component, inheritedBold);
+        int width = component instanceof TextComponent text ? textWidth(text.content(), bold) : 0;
+        for (Component child : component.children()) {
+            width += componentWidth(child, bold);
+        }
+        return width;
+    }
+
+    private static boolean isBold(Component component, boolean inheritedBold) {
+        return switch (component.decoration(TextDecoration.BOLD)) {
+            case TRUE -> true;
+            case FALSE -> false;
+            case NOT_SET -> inheritedBold;
+        };
+    }
+
+    private static int textWidth(String text, boolean bold) {
+        return stringWidth(text) + (bold ? text.length() : 0);
+    }
+
     public static double clamp(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
     }
@@ -229,35 +254,32 @@ public class Utils {
         if (component == null) return null;
 
         List<MutableTriple<Integer, Integer, ClickEvent>> result = new ArrayList<>();
-        findClickEventsRecursive(component, 0, result);
+        findClickEventsRecursive(component, 0, false, null, result);
         return result;
     }
 
-    private static int findClickEventsRecursive(Component component, int currentPosition, List<MutableTriple<Integer, Integer, ClickEvent>> clickEvents) {
+    private static int findClickEventsRecursive(Component component, int currentPosition, boolean inheritedBold,
+                                                ClickEvent inheritedClick, List<MutableTriple<Integer, Integer, ClickEvent>> clickEvents) {
         if (component == null) return 0;
-
-        // Calculate the length of the component in characters
-        int componentLength = 0;
-
-        // If this component has a click event, record it
-        if (component instanceof TextComponent textComponent && textComponent.clickEvent() != null) {
-            componentLength = stringWidth(textComponent.content());
+        boolean bold = isBold(component, inheritedBold);
+        ClickEvent click = component.clickEvent() != null ? component.clickEvent() : inheritedClick;
+        int componentLength = component instanceof TextComponent text ? textWidth(text.content(), bold) : 0;
+        if (click != null && componentLength > 0) {
             clickEvents.add(MutableTriple.of(
                 currentPosition,
                 currentPosition + componentLength,
-                component.clickEvent()
+                click
             ));
         }
 
         // Process all child components, tracking position as we go
         int childPosition = currentPosition + componentLength;
         for (Component child : component.children()) {
-            int childLength = findClickEventsRecursive(child, childPosition, clickEvents);
+            int childLength = findClickEventsRecursive(child, childPosition, bold, click, clickEvents);
             childPosition += childLength;
         }
 
-        String componentText = PlainTextComponentSerializer.plainText().serialize(component);
-        return stringWidth(componentText);
+        return childPosition - currentPosition;
     }
 
 

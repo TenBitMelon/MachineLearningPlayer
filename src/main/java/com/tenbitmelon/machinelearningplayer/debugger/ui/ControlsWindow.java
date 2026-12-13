@@ -3,6 +3,7 @@ package com.tenbitmelon.machinelearningplayer.debugger.ui;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.Control;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.TextControl;
 import com.tenbitmelon.machinelearningplayer.util.TextDisplayBuilder;
+import com.tenbitmelon.machinelearningplayer.util.Utils;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import org.bukkit.Location;
@@ -66,21 +67,31 @@ public class ControlsWindow extends UIElement {
 
     public void refresh() {
         if (!ALLOW_UPDATES) return;
-        int longestLine = 0;
-        int longestValue = 0;
+        ArrayList<Component> labels = new ArrayList<>();
+        ArrayList<Component> values = new ArrayList<>();
+        int valueColumn = 0;
         for (Control control : controls) {
-            longestLine = Math.max(longestLine, control.getLabelWidth());
-            longestValue = Math.max(longestValue, control.getValueWidth());
+            Component label = control.renderLabel();
+            labels.add(label);
+            values.add(control.renderValue());
+            valueColumn = Math.max(valueColumn, Utils.componentWidth(label));
         }
-        longestLine += 4;
+        valueColumn += 4;
+
+        ArrayList<Component> rows = new ArrayList<>();
+        int lineWidth = 0;
+        for (int i = 0; i < controls.size(); i++) {
+            Component row = controls.get(i).renderRow(labels.get(i), values.get(i), valueColumn);
+            rows.add(row);
+            lineWidth = Math.max(lineWidth, Utils.componentWidth(row));
+        }
 
         TextComponent.Builder builder = Component.text();
-        int line = controls.size();
-        for (Control control : controls) {
-            Component component = control.placeAndRender(longestLine, longestValue, line, position, direction);
-            line--;
-            builder.append(component);
-            builder.appendNewline();
+        for (int i = 0; i < controls.size(); i++) {
+            Component row = rows.get(i);
+            controls.get(i).placeInteractions(row, lineWidth, controls.size() - i, position, direction);
+            if (i > 0) builder.appendNewline();
+            builder.append(row);
         }
 
         display.text(builder.build());

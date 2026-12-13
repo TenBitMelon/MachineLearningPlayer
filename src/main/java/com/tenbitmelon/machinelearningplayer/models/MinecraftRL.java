@@ -277,10 +277,6 @@ public class MinecraftRL extends Module {
 
     // Tensor observation is [B, OBSERVATION_SPACE_SIZE]
     public States getStates(Tensor observationTensor, LSTMState lstmState, Tensor done) {
-        return getStates(observationTensor, lstmState, done, false);
-    }
-
-    public States getStates(Tensor observationTensor, LSTMState lstmState, Tensor done, boolean skipLstm) {
         PointerScope scope = new PointerScope();
         /*
         height = x[:, -self.local_heightmap_conv[0][0].in_channels * self.local_heightmap_conv[0][0].kernel_size[0] ** 2 :].reshape(-1, 1, 7, 7)
@@ -337,22 +333,6 @@ public class MinecraftRL extends Module {
         TensorVector hiddenList = torch.unbind(hidden, 0);
         TensorVector oneSubDoneList = torch.unbind(oneSubDone, 0);
 
-        if (skipLstm) {
-            Tensor repeated = hidden.expand(seqLen, batchSize, hidden.size(2)).reshape(
-                seqLen * batchSize, hidden.size(2));
-            repeated.retainReference();
-            hiddenState.retainReference();
-            cellState.retainReference();
-            LSTMState passthrough = new LSTMState(hiddenState, cellState);
-            passthrough.retainReference();
-            ones.close();
-            oneSubDone.close();
-            hiddenList.close();
-            oneSubDoneList.close();
-            scope.close();
-            return new States(repeated, passthrough);
-        }
-
         /*
         for h, d in zip(hidden, done):
             h, lstm_state = self.lstm(
@@ -364,33 +344,27 @@ public class MinecraftRL extends Module {
             )
             new_hidden += [h]
          */
-        for (int i = 0; i < seqLen; i++) {
-            Tensor h1 = hiddenList.get(i);
-            Tensor h = h1.unsqueeze(0); // (batchSize, input_size) -> (1, batchSize, input_size)
-            Tensor d1 = oneSubDoneList.get(i);
-            Tensor d = d1
-                .view(1, -1, 1); // (batchSize,) -> (1, batchSize, 1)
 
-            Tensor newHiddenState = hiddenState.mul(d); // Hidden state size (1, batchSize, hidden_size)
-            Tensor newCellState = cellState.mul(d); // Cell state size (1, batchSize, hidden_size)
+        for (int i = 0; i < seqLen; i++) {
+            Tensor hiddenSingle = hiddenList.get(i);
+            Tensor hiddenBatch = hiddenSingle.unsqueeze(0); // (batchSize, input_size) -> (1, batchSize, input_size)
+            Tensor dones = oneSubDoneList.get(i);
+            Tensor doneView = dones.view(1, -1, 1); // (batchSize,) -> (1, batchSize, 1)
+
+            T_TensorTensor_T inputState = new T_TensorTensor_T(
+                doneView.mul(hiddenState),
+                doneView.mul(cellState)
+            );
 
             hiddenState.close();
             cellState.close();
 
-            T_TensorTensor_T inputState = new T_TensorTensor_T(newHiddenState, newCellState);
-            T_TensorT_TensorTensor_T_T hNew_LSTMState = this.lstm.forward(h, inputState);
-
-            newHiddenState.close();
-            newCellState.close();
-            h1.close();
-            h.close();
-            d1.close();
-            d.close();
+            T_TensorT_TensorTensor_T_T newLSTMState = this.lstm.forward(hiddenBatch, inputState);
             inputState.close();
 
-            newHidden.push_back(hNew_LSTMState.get0());
+            newHidden.push_back(newLSTMState.get0());
 
-            T_TensorTensor_T outState = hNew_LSTMState.get1();
+            T_TensorTensor_T outState = newLSTMState.get1();
             hiddenState = outState.get0();
             cellState = outState.get1();
         }
