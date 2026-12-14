@@ -9,7 +9,9 @@ import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.ButtonControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.CounterControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
 import com.tenbitmelon.machinelearningplayer.environment.Action;
+import com.tenbitmelon.machinelearningplayer.environment.Curriculum;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
+import com.tenbitmelon.machinelearningplayer.environment.SyncedVectorEnvironment;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bytedeco.javacpp.Pointer;
@@ -26,6 +28,7 @@ import java.util.Map;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.CURRENT_MODE;
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER;
+import static com.tenbitmelon.machinelearningplayer.util.Utils.tensorString;
 
 public class TrainingManager {
 
@@ -42,6 +45,7 @@ public class TrainingManager {
     /** Shape: [numEnvs] */
     public static Tensor onesLikeNumEnvs;
     public static ExperimentConfig args = new ExperimentConfig();
+    public static Curriculum curriculum = new Curriculum();
     public static boolean quitOnFinish = false;
     static SyncedVectorEnvironment environment;
     static MinecraftRL model;
@@ -417,6 +421,11 @@ public class TrainingManager {
         }
 
         leakLogger.iterStart(iteration);
+        curriculum.update();
+        logMap.put("curriculum_bow_usage", curriculum.bowUsage());
+        logMap.put("curriculum_bow_bonus", (double) curriculum.holdingBonus(1));
+        logMap.put("curriculum_sword_bonus", (double) curriculum.holdingBonus(0));
+
         // Reset iteration stats
         numTerminations = 0;
         numTruncations = 0;
@@ -482,7 +491,8 @@ public class TrainingManager {
         NoGradGuard noGrad = new NoGradGuard();
         MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextLstmState, nextDone);
         historicalOpponents.apply(nextObs, nextLstmState, nextDone, actionResult);
-        try (Tensor mask = torch.tensor(historicalOpponents.learnerMask(), new TensorOptions(device))) {
+        int[] learnerMask = historicalOpponents.learnerMask();
+        try (Tensor mask = torch.tensor(learnerMask)) {
             learnerMaskViews[step].copy_(mask);
         }
         nextLstmState.copy_(actionResult.lstmState());
@@ -516,6 +526,11 @@ public class TrainingManager {
         float[] actionArray = new float[args.numEnvs * Action.ACTION_SPACE_SIZE];
         actionResultAction.cpu().data_ptr_float().get(actionArray);
         actionResultAction.close();
+        for (int i = 0; i < args.numEnvs; i++) {
+            if (learnerMask[i] != 0) {
+                curriculum.recordSlot((int) actionArray[i * Action.ACTION_SPACE_SIZE + Action.OFFSET_SLOT_CHANGE]);
+            }
+        }
         environment.preTickStep(actionArray);
 
         actionResult.close();
@@ -741,6 +756,55 @@ public class TrainingManager {
         Tensor flatinds = torch.arange(SCALAR_BATCH_SIZE, new TensorOptions(device)).reshape(args.numSteps, args.numEnvs); // (numSteps*numEnvs,) -> (numSteps, numEnvs)
 
         leakLogger.afterGae(iteration);
+
+
+        if (args.featureFlags.contains(ExperimentConfig.FeatureFlag.DEBUG_REPEATABILITY_TEST)) {
+            try (NoGradGuard guard = new NoGradGuard()) {
+                // Run back the recorded trajectories to see if they match
+                // Measuring maximum absolute log-probability difference, maximum absolute value-prediction difference
+                
+                MinecraftRL.LSTMState lstmState = initialLSTMState.clone();
+
+                Tensor valueDiffs = torch.ones(args.numSteps).neg_();
+                Tensor logProbDiffs = torch.ones(args.numSteps).neg_();
+
+                for (int step = 0; step < args.numSteps; step++) {
+                    Tensor observation = observationViews[step];
+                    Tensor done = doneViews[step];
+                    Tensor action = actionViews[step];
+                    Tensor expectedValue = valueViews[step];
+                    Tensor expectedLogProbs = logprobViews[step];
+                    Tensor learnerMask = learnerMaskViews[step];
+
+                    MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(observation, lstmState, done, action);
+                    lstmState.close();
+                    lstmState = actionResult.lstmState();
+
+                    try (Tensor value = actionResult.value().view(-1);
+                         Tensor diff = value.sub(expectedValue);
+                         Tensor abs = diff.abs();
+                         Tensor masked = abs.mul(learnerMask);
+                         Tensor valueDifference = masked.max()
+                    ) {
+                        valueDiffs.get(step).copy_(valueDifference);
+                    }
+
+                    try (Tensor logProbs = actionResult.totalLogProbs();
+                         Tensor diff = logProbs.sub(expectedLogProbs);
+                         Tensor abs = diff.abs();
+                         Tensor masked = abs.mul(learnerMask);
+                         Tensor logProbDifference = masked.max()
+                    ) {
+                        logProbDiffs.get(step).copy_(logProbDifference);
+                    }
+                }
+
+                LOGGER.info("DEBUG ! Model repeat prediction results:");
+                LOGGER.info("Maximum absolute value differences {}", tensorString(valueDiffs));
+                LOGGER.info("Maximum absolute log-probability differences {}", tensorString(logProbDiffs));
+                LOGGER.info("Learner rows {}", tensorString(learnerMasks.sum()));
+            }
+        }
 
         /*
         clipfracs = []

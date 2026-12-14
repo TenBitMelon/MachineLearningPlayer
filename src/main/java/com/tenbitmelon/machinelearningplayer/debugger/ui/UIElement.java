@@ -42,7 +42,7 @@ public abstract class UIElement {
     }
 
     public void setPosition(Vector3d position, double direction) {
-        if (!blockUpdate()) return;
+        if (blockUpdate()) return;
         this.direction = direction;
         this.position = position;
         anchorText.teleport(anchorText.getLocation().set(position.x, position.y - 0.3, position.z));

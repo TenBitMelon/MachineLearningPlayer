@@ -11,7 +11,7 @@ public record VectorStepResult(Observation[] observations, float[] rewards, bool
                                boolean[] truncated, LoggedStatistics stats,
                                @Nullable Tensor nextValuePreReset) {
 
-    static Tensor createObservationTensor(Observation[] observations) {
+    public static Tensor createObservationTensor(Observation[] observations) {
         float[] obsData = new float[observations.length * Observation.OBSERVATION_SPACE_SIZE];
         for (int i = 0; i < observations.length; i++) {
             System.arraycopy(observations[i].data(), 0, obsData, i * Observation.OBSERVATION_SPACE_SIZE, Observation.OBSERVATION_SPACE_SIZE);

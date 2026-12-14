@@ -46,7 +46,7 @@ public class MinecraftEnvironment {
     public Agent agent;
     public LivingEntity targetEntity;
     public Action lastAction;
-
+    private double terrainScale = 1f;
     // TextWindow environmentLog;
     private int currentStep = 0;
     private float lastKnownTargetHealth = 0.0f;
@@ -96,7 +96,6 @@ public class MinecraftEnvironment {
             throw new IllegalArgumentException("Invalid min/max distance");
         }
 
-        // Uniform distribution over the area
         double angle = Math.random() * 2 * Math.PI;
         double radius = Math.sqrt(Math.random() * (maxDist * maxDist - minDist * minDist) + minDist * minDist);
 
@@ -155,14 +154,13 @@ public class MinecraftEnvironment {
         int posXZChunkId = szudzikPairing(chunk.getX() + 1, chunk.getZ() + 1);
         int salt = Bukkit.getCurrentTick();
 
-        double heightA = hashInt(currChunkId + salt) * 8;
-        double heightB = hashInt(posXChunkId + salt) * 8;
-        double heightC = hashInt(posZChunkId + salt) * 8;
-        double heightD = hashInt(posXZChunkId + salt) * 8;
+        double heightA = hashInt(currChunkId + salt) * 8 * terrainScale;
+        double heightB = hashInt(posXChunkId + salt) * 8 * terrainScale;
+        double heightC = hashInt(posZChunkId + salt) * 8 * terrainScale;
+        double heightD = hashInt(posXZChunkId + salt) * 8 * terrainScale;
 
         double area = 128.0;
 
-        // Then modify your floor-building loop:
         for (int offsetX = 0; offsetX < 16; offsetX++) {
             for (int offsetZ = 0; offsetZ < 16; offsetZ++) {
                 int worldX = startX + offsetX;
@@ -197,25 +195,18 @@ public class MinecraftEnvironment {
                     baseY = (int) heightAtP;
                 }
 
-                // Set in the height map
                 heightMap[(xChunkOffset - 1) * 16 + offsetX][(zChunkOffset - 1) * 16 + offsetZ] = baseY;
 
-                // Clear above and fill below the sloped surface
                 for (int y = -16; y < 64; y++) {
                     if (y < baseY) {
-                        // Fill below with barrier or solid block
                         WORLD.getBlockAt(worldX, y, worldZ).setType(Material.BARRIER);
                     } else if (y == baseY) {
-                        // This is the surface - apply your checkerboard pattern
                         int gridX = offsetX / 2;
                         int gridZ = offsetZ / 2;
                         boolean isConcreteSquare = (gridX + gridZ) % 2 == 0;
 
-                        WORLD.getBlockAt(worldX, y, worldZ).setType(
-                            isConcreteSquare ? randomConcrete : randomWool
-                        );
+                        WORLD.getBlockAt(worldX, y, worldZ).setType(isConcreteSquare ? randomConcrete : randomWool);
                     } else {
-                        // Clear air above
                         WORLD.getBlockAt(worldX, y, worldZ).setType(Material.AIR);
                     }
                 }
@@ -334,21 +325,26 @@ public class MinecraftEnvironment {
         this.currentStep = initialStep;
         this.lastAction = null;
 
-        // int[] coords = szudzikUnpairing(this.environmentId / 2);
-        // generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 1);
-        // generateFloorForChunk(coords[0] * 2, 2, coords[1] * 2, 1);
-        // generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 2);
-        // generateFloorForChunk(coords[0] * 2, 2, coords[1] * 2, 2);
-
         double minRadius = 3.0;
         double maxRadius = 8.0;
+        double yawDeviation = 180.0;
 
-        if (CURRENT_MODE == MachineLearningPlayer.Mode.TRAINING && TrainingManager.iteration < 5000) {
-            minRadius += 1.0 / 3000.0 * TrainingManager.iteration;
-            maxRadius += 6.0 / 3000.0 * TrainingManager.iteration;
-        } else {
-            minRadius = 3.0;
-            maxRadius = 8.0;
+        if (CURRENT_MODE == MachineLearningPlayer.Mode.TRAINING) {
+            minRadius = Curriculum.interpolate(TrainingManager.iteration, 0, 3000, 3.0, 4.0);
+            maxRadius = Curriculum.interpolate(TrainingManager.iteration, 0, 3000, 8.0, 14.0);
+
+            yawDeviation = Curriculum.interpolate(TrainingManager.iteration, 0, 1000, 20.0, 180.0);
+
+            double newTerrainScale = Curriculum.interpolate((double) TrainingManager.iteration / 30, 0, 10, 0f, 1f);
+            if (newTerrainScale != terrainScale) {
+                terrainScale = newTerrainScale;
+
+                int[] coords = szudzikUnpairing(this.environmentId / 2);
+                generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 1);
+                generateFloorForChunk(coords[0] * 2, 2, coords[1] * 2, 1);
+                generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 2);
+                generateFloorForChunk(coords[0] * 2, 2, coords[1] * 2, 2);
+            }
         }
 
 
@@ -362,7 +358,7 @@ public class MinecraftEnvironment {
         }
         Vec3 agentLocation = centerPosition.add(randomPointInCircle[0], height + 1.0, randomPointInCircle[1]);
 
-        this.agent.reset(agentLocation);
+        this.agent.reset(agentLocation, yawDeviation);
 
         agent.getInventory().setSelectedSlot(0);
         ItemStack itemStack = Material.WOODEN_SWORD.asItemType().createItemStack();
@@ -480,6 +476,10 @@ public class MinecraftEnvironment {
         boolean terminated = false;
         float reward = 0.0f;
         RewardValues rewards = args.rewards;
+
+        if (CURRENT_MODE == MachineLearningPlayer.Mode.TRAINING) {
+            reward += TrainingManager.curriculum.holdingBonus(lastSlotSelected);
+        }
 
         reward += rewards.damageDealt * damageDealt;
         reward += rewards.damageTaken * damageTaken;

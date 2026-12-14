@@ -67,14 +67,18 @@ public final class HistoricalOpponentPool implements AutoCloseable {
 
     public void capture(MinecraftRL learner, int completedIteration) {
         if (args.historicalOpponentProbability == 0 || completedIteration % args.snapshotInterval != 0) return;
+
         Path target = directory.resolve(completedIteration + ".pt");
         Path temporary = directory.resolve(completedIteration + ".pt.tmp");
+
         try {
             Files.createDirectories(directory);
+
             try (OutputArchive output = new OutputArchive()) {
                 learner.save(output);
                 output.save_to(temporary.toString());
             }
+
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
             archive.add(target);
         } catch (IOException e) {
@@ -85,12 +89,15 @@ public final class HistoricalOpponentPool implements AutoCloseable {
     public void resetPair(int pair) {
         int index = resetMatches(pair, archive.size());
         if (index < 0) return;
+
         try (InputArchive input = new InputArchive()) {
             input.load_from(archive.get(index).toString());
             opponents[pair].load(input);
         }
+
         opponents[pair].to(device, false);
         opponents[pair].eval();
+
         try (TensorVector parameters = opponents[pair].parameters()) {
             for (long i = 0; i < parameters.size(); i++) {
                 try (Tensor parameter = parameters.get(i)) {
@@ -103,7 +110,9 @@ public final class HistoricalOpponentPool implements AutoCloseable {
     public int resetMatches(int pair, int archiveSize) {
         opponentSlots[pair] = -1;
         if (archiveSize == 0 || random.nextDouble() >= probability) return -1;
+
         opponentSlots[pair] = 2 * pair + random.nextInt(2);
+
         return random.nextInt(archiveSize);
     }
 
@@ -111,6 +120,7 @@ public final class HistoricalOpponentPool implements AutoCloseable {
         int[] mask = new int[opponentSlots.length * 2];
         Arrays.fill(mask, 1);
         for (int slot : opponentSlots) if (slot >= 0) mask[slot] = 0;
+
         return mask;
     }
 

@@ -323,8 +323,6 @@ public class MinecraftRL extends Module {
         Tensor hiddenState = startingHiddenState.clone();
         Tensor cellState = lstmState.cellState().clone();
 
-        startingHiddenState.close();
-
         Tensor ones = torch.ones_like(done, new TensorOptions(device), null); // size (B, batchSize)
         Tensor oneSubDone = ones.sub_(done); // size (B, batchSize)
 

@@ -1,11 +1,10 @@
-package com.tenbitmelon.machinelearningplayer.models;
+package com.tenbitmelon.machinelearningplayer.environment;
 
 import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
-import com.tenbitmelon.machinelearningplayer.environment.Action;
-import com.tenbitmelon.machinelearningplayer.environment.MinecraftEnvironment;
-import com.tenbitmelon.machinelearningplayer.environment.Observation;
-import com.tenbitmelon.machinelearningplayer.environment.StepResult;
+import com.tenbitmelon.machinelearningplayer.models.MinecraftRL;
+import com.tenbitmelon.machinelearningplayer.models.VectorResetResult;
+import com.tenbitmelon.machinelearningplayer.models.VectorStepResult;
 import org.bytedeco.pytorch.Device;
 import org.bytedeco.pytorch.NoGradGuard;
 import org.bytedeco.pytorch.Tensor;
@@ -31,7 +30,6 @@ public class SyncedVectorEnvironment {
         if (this.numEnvs % 2 != 0) {
             throw new IllegalArgumentException("numEnvs must be even for SyncedVectorEnvironment");
         }
-
 
         this.environments = new MinecraftEnvironment[numEnvs];
         for (int i = 0; i < numEnvs; i++) {

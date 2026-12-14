@@ -40,7 +40,6 @@ import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.joml.Vector3d;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -133,6 +132,15 @@ public class Agent extends ServerPlayer {
         return agentFuture;
     }
 
+    private static String formatObservationArray(float[] values) {
+        StringBuilder builder = new StringBuilder("[");
+        for (int i = 0; i < values.length; i++) {
+            if (i > 0) builder.append(", ");
+            builder.append(String.format("%.2f", values[i]));
+        }
+        return builder.append("]").toString();
+    }
+
     public void displayObservation(Observation observation) {
         if (debugWindow == null || !Debugger.isEnabled()) return;
         observationSectionControls.forEach(debugWindow::removeControl);
@@ -140,15 +148,15 @@ public class Agent extends ServerPlayer {
 
         observationSectionControls.add(new TextControl(""));
         observationSectionControls.add(new TextControl("Latest Observation:"));
-        observationSectionControls.add(new TextControl("Pitch", Arrays.toString(observation.pitch())));
-        observationSectionControls.add(new TextControl("Sprinting", Arrays.toString(observation.sprinting())));
-        observationSectionControls.add(new TextControl("Sneaking", Arrays.toString(observation.sneaking())));
-        observationSectionControls.add(new TextControl("On Ground", Arrays.toString(observation.onGround())));
-        observationSectionControls.add(new TextControl("Opponent Vec", Arrays.toString(observation.opponentDirectionVec())));
-        observationSectionControls.add(new TextControl("Opponent Distance", Arrays.toString(observation.opponentDistance())));
-        observationSectionControls.add(new TextControl("Opponent Velocity Vec", Arrays.toString(observation.opponentVelocityVec())));
-        observationSectionControls.add(new TextControl("Opponent Look Direction Vec", Arrays.toString(observation.opponentLookDirectionVec())));
-        observationSectionControls.add(new TextControl("Attack Cooldown", Arrays.toString(observation.attackCooldown())));
+        observationSectionControls.add(new TextControl("Pitch", formatObservationArray(observation.pitch())));
+        observationSectionControls.add(new TextControl("Sprinting", formatObservationArray(observation.sprinting())));
+        observationSectionControls.add(new TextControl("Sneaking", formatObservationArray(observation.sneaking())));
+        observationSectionControls.add(new TextControl("On Ground", formatObservationArray(observation.onGround())));
+        observationSectionControls.add(new TextControl("Opponent Vec", formatObservationArray(observation.opponentDirectionVec())));
+        observationSectionControls.add(new TextControl("Opponent Distance", formatObservationArray(observation.opponentDistance())));
+        observationSectionControls.add(new TextControl("Opponent Velocity Vec", formatObservationArray(observation.opponentVelocityVec())));
+        observationSectionControls.add(new TextControl("Opponent Look Direction Vec", formatObservationArray(observation.opponentLookDirectionVec())));
+        observationSectionControls.add(new TextControl("Attack Cooldown", formatObservationArray(observation.attackCooldown())));
         observationSectionControls.add(new TextControl("Health", this.getHealth() + "/" + this.getMaxHealth()));
 
 
@@ -257,12 +265,12 @@ public class Agent extends ServerPlayer {
         return this.actionPack;
     }
 
-    public void reset(Vec3 location) {
+    public void reset(Vec3 location, double yawDeviation) {
         this.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
         this.reset();
         this.actionPack.stopAll();
 
-        float yRot = (float) (Math.random() * 360.0f - 180.0f); // Yaw
+        float yRot = (float) ((Math.random() - 0.5f) * yawDeviation); // Yaw
         float xRot = (float) (Math.random() * 180.0f - 90.0f); // Pitch
         // float xRot = 0.0f;
         // float yRot = 0.0f;
