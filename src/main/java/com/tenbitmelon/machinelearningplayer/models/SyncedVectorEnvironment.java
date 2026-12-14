@@ -16,8 +16,6 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.IntStream;
 
 import static com.tenbitmelon.machinelearningplayer.models.TrainingManager.zerosLikeNumEnvs;
-import static com.tenbitmelon.machinelearningplayer.models.VectorStepResult.createObservationTensor;
-import static com.tenbitmelon.machinelearningplayer.util.Utils.tensorString;
 
 public class SyncedVectorEnvironment {
 
@@ -107,7 +105,7 @@ public class SyncedVectorEnvironment {
             observations[i] = stepResult.observation();
             observations[i + 1] = oppositeStepResult.observation();
         }
-        
+
         Tensor nextValuePreReset = null;
         if (anyTruncated) {
 

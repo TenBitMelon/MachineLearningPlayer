@@ -53,30 +53,12 @@ public final class LeakLogger implements AutoCloseable {
     private static final java.lang.management.GarbageCollectorMXBean[] GC_BEANS =
         ManagementFactory.getGarbageCollectorMXBeans().toArray(new java.lang.management.GarbageCollectorMXBean[0]);
     private final ExperimentConfig args;
-    private final BufferedWriter writer;
+    private BufferedWriter writer;
     private long iterStartMs = -1L;
 
     public LeakLogger(ExperimentConfig args) {
         this.args = args;
 
-        String logDir = "training/" + args.experimentId;
-
-        try {
-            Files.createDirectories(Paths.get(logDir));
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
-
-        try {
-            this.writer = new BufferedWriter(new FileWriter(logDir + "/leak_log.csv", false));
-            String[] columns = COLUMNS;
-
-            writer.write(String.join(",", columns));
-            writer.newLine();
-            writer.flush();
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
     }
 
     private static long totalGcTimeMs() {
@@ -101,7 +83,17 @@ public final class LeakLogger implements AutoCloseable {
         return String.format("%." + precision + "f %sB", bytes / Math.pow(1024, exp), pre);
     }
 
+    private void openWriter() throws IOException {
+        if (writer != null) return;
+        Path logDir = Paths.get("training", args.experimentId);
+        Files.createDirectories(logDir);
+        writer = Files.newBufferedWriter(logDir.resolve("leak_log.csv"));
+        writer.write(String.join(",", COLUMNS));
+        writer.newLine();
+    }
+
     public void iterStart(int iteration) {
+        if (!Debugger.isEnabled()) return;
         iterStartMs = System.currentTimeMillis();
         probe(iteration, "iter_start");
     }
@@ -127,6 +119,7 @@ public final class LeakLogger implements AutoCloseable {
     }
 
     public void snapshotDump(int iteration) {
+        if (!Debugger.isEnabled()) return;
         if (!args.featureFlags.contains(ExperimentConfig.FeatureFlag.ALLOCATOR_SNAPSHOT))
             return;
         if (iteration % 10 != 0)
@@ -195,6 +188,7 @@ public final class LeakLogger implements AutoCloseable {
     }
 
     public void nativeAllocationSnapshot(int iteration) {
+        if (!Debugger.isEnabled()) return;
         if (TrainingManager.args == null)
             return;
         if (!TrainingManager.args.featureFlags.contains(ExperimentConfig.FeatureFlag.LEAK_PROBE))
@@ -250,6 +244,7 @@ public final class LeakLogger implements AutoCloseable {
     }
 
     private void probe(int iteration, String phase, boolean emptyCacheTest, boolean takeGPUSnapshot) {
+        if (!Debugger.isEnabled()) return;
         if (!args.featureFlags.contains(ExperimentConfig.FeatureFlag.LEAK_PROBE))
             return;
 
@@ -324,6 +319,7 @@ public final class LeakLogger implements AutoCloseable {
             }
 
             try {
+                openWriter();
                 writer.write(String.join(",", values));
                 writer.newLine();
                 writer.flush();

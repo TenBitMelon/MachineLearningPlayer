@@ -3,7 +3,6 @@ package com.tenbitmelon.machinelearningplayer.debugger.ui.controls;
 import com.tenbitmelon.machinelearningplayer.util.InteractionBuilder;
 import com.tenbitmelon.machinelearningplayer.util.Utils;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.apache.commons.lang3.tuple.MutableTriple;
@@ -51,7 +50,7 @@ public abstract class Control {
         char filler = gapWidth >= 12 ? ' ' : '.';
         int advance = filler == ' ' ? 4 : 2;
         if (gapWidth == 1) gapWidth = 2;
-        
+
         int boldCount = gapWidth % advance;
         int normalCount = gapWidth / advance - boldCount;
         return Component.text()

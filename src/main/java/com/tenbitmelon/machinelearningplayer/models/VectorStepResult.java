@@ -3,7 +3,6 @@ package com.tenbitmelon.machinelearningplayer.models;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import org.bytedeco.pytorch.Tensor;
-import org.bytedeco.pytorch.TensorVector;
 import org.bytedeco.pytorch.global.torch;
 
 import javax.annotation.Nullable;

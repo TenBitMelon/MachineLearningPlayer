@@ -30,6 +30,7 @@ public class Debugger {
     public static final HashMap<UUID, UIElement> DRAGGED_ELEMENTS = new HashMap<>();
     public static final ControlsWindow mainDebugWindow;
     static final ArrayList<UIElement> elements = new ArrayList<>();
+    private static boolean enabled = true;
 
     static {
         mainDebugWindow = new ControlsWindow();
@@ -38,7 +39,7 @@ public class Debugger {
         mainDebugWindow.addText(" ");
         mainDebugWindow.addControl(new ButtonControl(Component.text("Start New Spark"), () -> Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "spark profiler stop")));
         mainDebugWindow.addText(" ");
-        mainDebugWindow.addControl(new VariableControl(Component.text("Allow Updates"), () -> UIElement.ALLOW_UPDATES));
+        mainDebugWindow.addControl(new VariableControl(Component.text("Enabled"), Debugger::isEnabled));
         mainDebugWindow.addText(" ");
         mainDebugWindow.addControl(new BooleanControl(Component.text("Log Debug"), () -> LOGGER.isEnabled(Level.DEBUG), (value) -> LOGGER.setEnabled(Level.DEBUG, value)));
         mainDebugWindow.addControl(new BooleanControl(Component.text("Log Info"), () -> LOGGER.isEnabled(Level.INFO), (value) -> LOGGER.setEnabled(Level.INFO, value)));
@@ -79,7 +80,6 @@ public class Debugger {
         mainDebugWindow.addControl(setupEvaluation);
 
         mainDebugWindow.setPosition(new Vector3d(16, 3, 16));
-        addElement(mainDebugWindow);
     }
 
     private Debugger() {
@@ -87,20 +87,29 @@ public class Debugger {
     }
 
     public static void addElement(UIElement element) {
-        elements.add(element);
+        if (isEnabled()) elements.add(element);
     }
 
     public static void start() {
         //    Later add a restore from file
     }
 
-    public static void stop() {
+    public static boolean isEnabled() {
+        return enabled;
+    }
+
+    public static void disable() {
+        enabled = false;
         for (UIElement element : elements) {
             element.destroy();
         }
+        elements.clear();
+        AWAITING_ANCHOR.clear();
+        DRAGGED_ELEMENTS.clear();
     }
 
     public static void update() {
+        if (!isEnabled()) return;
         for (UIElement element : elements) {
             element.update();
         }
@@ -114,6 +123,7 @@ public class Debugger {
 
         @EventHandler(ignoreCancelled = true)
         public void onPlayerMove(PlayerMoveEvent event) {
+            if (!isEnabled()) return;
             if (!DRAGGED_ELEMENTS.containsKey(event.getPlayer().getUniqueId())) {
                 return;
             }
@@ -125,6 +135,7 @@ public class Debugger {
 
         @EventHandler(ignoreCancelled = true)
         public void onPlayerInteractEntity(PlayerInteractEntityEvent event) {
+            if (!isEnabled()) return;
             for (UIElement element : elements) {
                 if (element.onInteract(event)) {
                     return;

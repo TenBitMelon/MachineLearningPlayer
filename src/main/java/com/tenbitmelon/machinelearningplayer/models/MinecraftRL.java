@@ -17,7 +17,6 @@ import java.nio.file.Path;
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER;
 import static com.tenbitmelon.machinelearningplayer.environment.Action.OFFSET_LOOK_CHANGE;
 import static com.tenbitmelon.machinelearningplayer.environment.Action.SIZE_LOOK_CHANGE;
-import static com.tenbitmelon.machinelearningplayer.util.Utils.tensorString;
 
 public class MinecraftRL extends Module {
 
@@ -387,7 +386,7 @@ public class MinecraftRL extends Module {
 
         hiddenSegments.close();
         oneSubDoneSegments.close();
-        
+
 
         /*
         new_hidden = torch.flatten(torch.cat(new_hidden), 0, 1)

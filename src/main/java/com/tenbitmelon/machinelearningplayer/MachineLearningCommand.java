@@ -6,7 +6,6 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.tenbitmelon.machinelearningplayer.agent.Agent;
 import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.UIElement;
 import com.tenbitmelon.machinelearningplayer.models.EvaluationManager;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import io.papermc.paper.adventure.providers.ClickCallbackProviderImpl;
@@ -76,22 +75,11 @@ public class MachineLearningCommand {
                 }
                 return Command.SINGLE_SUCCESS;
             }))
-            .then(Commands.literal("uiupdates").executes(ctx -> {
-                boolean wasEnabled = UIElement.ALLOW_UPDATES;
-                UIElement.ALLOW_UPDATES = !wasEnabled;
-                ctx.getSource().getSender().sendPlainMessage("UI updates " + (wasEnabled ? "disabled" : "enabled"));
-                return Command.SINGLE_SUCCESS;
-            }))
-            .then(Commands.literal("removeDisplays").executes(ctx -> {
-                Debugger.stop();
-                return Command.SINGLE_SUCCESS;
-            }))
             .then(Commands.literal("productionRun").executes(ctx -> {
                 CommandSender sender = ctx.getSource().getSender();
                 sender.sendPlainMessage("Starting production run...");
-                UIElement.ALLOW_UPDATES = false;
+                Debugger.disable();
                 Bukkit.dispatchCommand(sender, "ml clearUiCallbacks");
-                Bukkit.dispatchCommand(sender, "ml removeDisplays");
                 TrainingManager.sprint = true;
                 TrainingManager.runTraining = true;
                 return Command.SINGLE_SUCCESS;

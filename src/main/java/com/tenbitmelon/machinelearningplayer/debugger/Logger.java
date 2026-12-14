@@ -35,7 +35,7 @@ public class Logger {
     }
 
     private void log(Level level, String message, Object... args) {
-        if (enabledLevels.getOrDefault(level, false)) {
+        if (isEnabled(level)) {
             System.out.printf("[%s] %s%n", level.name(), format(message, args));
         }
     }
@@ -62,6 +62,7 @@ public class Logger {
     }
 
     public boolean isEnabled(Level level) {
+        if (!Debugger.isEnabled() && (level == Level.DEBUG || level == Level.TRACE)) return false;
         return enabledLevels.getOrDefault(level, false);
     }
 

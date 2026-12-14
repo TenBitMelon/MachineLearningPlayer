@@ -1,8 +1,6 @@
 package com.tenbitmelon.machinelearningplayer.environment;
 
 import net.minecraft.world.phys.Vec3;
-import org.bytedeco.pytorch.Tensor;
-import org.bytedeco.pytorch.global.torch;
 
 import java.util.Arrays;
 

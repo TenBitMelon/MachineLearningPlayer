@@ -17,7 +17,6 @@ import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
 
 public abstract class UIElement {
 
-    public static boolean ALLOW_UPDATES = true; // Set to false to disable updates for all UIElements, useful for performance during training
     final TextDisplay anchorText;
     final Interaction anchorInteraction;
     public boolean dirty = true;
@@ -25,10 +24,11 @@ public abstract class UIElement {
     Vector3d position = new Vector3d(0, 0, 0);
     double direction = 180;
     private boolean visible = true;
+    private boolean destroyed = false;
 
     public UIElement() {
-        anchorText = new TextDisplayBuilder(WORLD).text("≡≡≡").billboard(Display.Billboard.VERTICAL).teleportDuration(1).build(); // Braille Pattern "⠿" (U+283F) or Full Square "⬛" (U+2B1B) or Identical to "≡" (U+2261)
-        anchorInteraction = new InteractionBuilder(WORLD).width(0.5).height(0.3).responsive(true).build();
+        anchorText = Debugger.isEnabled() ? new TextDisplayBuilder(WORLD).text("≡≡≡").billboard(Display.Billboard.VERTICAL).teleportDuration(1).build() : null; // Braille Pattern "⠿" (U+283F) or Full Square "⬛" (U+2B1B) or Identical to "≡" (U+2261)
+        anchorInteraction = Debugger.isEnabled() ? new InteractionBuilder(WORLD).width(0.5).height(0.3).responsive(true).build() : null;
         Debugger.addElement(this);
     }
 
@@ -42,18 +42,26 @@ public abstract class UIElement {
     }
 
     public void setPosition(Vector3d position, double direction) {
+        if (!blockUpdate()) return;
         this.direction = direction;
         this.position = position;
         anchorText.teleport(anchorText.getLocation().set(position.x, position.y - 0.3, position.z));
         anchorInteraction.teleport(anchorInteraction.getLocation().set(position.x, position.y - 0.25, position.z));
     }
 
+    public boolean blockUpdate() {
+        return destroyed || !Debugger.isEnabled();
+    }
+
     public void destroy() {
-        anchorText.remove();
-        anchorInteraction.remove();
+        destroyed = true;
+        anchorEntity = null;
+        if (anchorText != null) anchorText.remove();
+        if (anchorInteraction != null) anchorInteraction.remove();
     }
 
     public boolean onInteract(PlayerInteractEntityEvent event) {
+        if (blockUpdate()) return false;
         if (Debugger.AWAITING_ANCHOR.containsKey(event.getPlayer().getUniqueId()) && Debugger.AWAITING_ANCHOR.get(event.getPlayer().getUniqueId()).equals(this)) {
             if (!event.getPlayer().isSneaking()) {
                 if (event.getRightClicked() instanceof Display || event.getRightClicked() instanceof Interaction) {
@@ -98,7 +106,7 @@ public abstract class UIElement {
     }
 
     public void update() {
-        if (!ALLOW_UPDATES) return;
+        if (blockUpdate()) return;
         if (anchorEntity == null) return;
 
         Vector center = anchorEntity.getBoundingBox().getCenter();
@@ -111,6 +119,7 @@ public abstract class UIElement {
     }
 
     public void setVisible(boolean b) {
+        if (blockUpdate()) return;
         this.visible = b;
         if (!b) {
             anchorText.setTransformationMatrix(new Matrix4f().scale(0));

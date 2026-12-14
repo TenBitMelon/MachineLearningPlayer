@@ -1,8 +1,6 @@
 package com.tenbitmelon.machinelearningplayer.environment;
 
 import net.minecraft.world.phys.Vec2;
-import org.bytedeco.javacpp.FloatPointer;
-import org.bytedeco.pytorch.Tensor;
 
 public class Action {
 

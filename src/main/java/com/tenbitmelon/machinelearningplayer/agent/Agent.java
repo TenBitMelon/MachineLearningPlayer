@@ -1,12 +1,11 @@
 package com.tenbitmelon.machinelearningplayer.agent;
 
 import com.mojang.authlib.GameProfile;
+import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.ControlsWindow;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.UIElement;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.Control;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.TextControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
-import com.tenbitmelon.machinelearningplayer.environment.Info;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import com.tenbitmelon.machinelearningplayer.models.EvaluationManager;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
@@ -41,18 +40,18 @@ import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.joml.Vector3d;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
-import static com.tenbitmelon.machinelearningplayer.util.Utils.tensorString;
 
 public class Agent extends ServerPlayer {
 
     public static int agentCount = 0;
     public final EntityPlayerActionPack actionPack = new EntityPlayerActionPack(this);
-    final ControlsWindow debugWindow = new ControlsWindow();
+    final ControlsWindow debugWindow = Debugger.isEnabled() ? new ControlsWindow() : null;
     final TextControl infoDisplayControl = new TextControl("Latest Info: ");
     private final ArrayList<Control> observationSectionControls = new ArrayList<>();
     private boolean ready = false;
@@ -61,17 +60,19 @@ public class Agent extends ServerPlayer {
     public Agent(MinecraftServer server, ServerLevel level, GameProfile gameProfile, ClientInformation clientInformation) {
         super(server, level, gameProfile, clientInformation);
 
-        debugWindow.addText("Agent: " + this.getName().getString());
-        debugWindow.addControl(new VariableControl(Component.text("Ready"), () -> ready));
-        debugWindow.addControl(new VariableControl(Component.text("Sneaking"), () -> actionPack.sneaking ? "Yes" : "No"));
-        debugWindow.addControl(new VariableControl(Component.text("Sprinting"), () -> actionPack.sprinting ? "Yes" : "No"));
-        debugWindow.addControl(new VariableControl(Component.text("Forward"), () -> actionPack.forward));
-        debugWindow.addControl(new VariableControl(Component.text("Strafing"), () -> actionPack.strafing));
-        debugWindow.addControl(new VariableControl(Component.text("Jumping"), () -> actionPack.hasAction(EntityPlayerActionPack.ActionType.JUMP) ? "Yes" : "No"));
-        debugWindow.addControl(new VariableControl(Component.text("P Jump"), () -> this.jumping ? "Yes" : "No"));
-        debugWindow.addControl(new TextControl(""));
-        debugWindow.addControl(new TextControl("Info Display:"));
-        debugWindow.addControl(infoDisplayControl);
+        if (debugWindow != null) {
+            debugWindow.addText("Agent: " + this.getName().getString());
+            debugWindow.addControl(new VariableControl(Component.text("Ready"), () -> ready));
+            debugWindow.addControl(new VariableControl(Component.text("Sneaking"), () -> actionPack.sneaking ? "Yes" : "No"));
+            debugWindow.addControl(new VariableControl(Component.text("Sprinting"), () -> actionPack.sprinting ? "Yes" : "No"));
+            debugWindow.addControl(new VariableControl(Component.text("Forward"), () -> actionPack.forward));
+            debugWindow.addControl(new VariableControl(Component.text("Strafing"), () -> actionPack.strafing));
+            debugWindow.addControl(new VariableControl(Component.text("Jumping"), () -> actionPack.hasAction(EntityPlayerActionPack.ActionType.JUMP) ? "Yes" : "No"));
+            debugWindow.addControl(new VariableControl(Component.text("P Jump"), () -> this.jumping ? "Yes" : "No"));
+            debugWindow.addControl(new TextControl(""));
+            debugWindow.addControl(new TextControl("Info Display:"));
+            debugWindow.addControl(infoDisplayControl);
+        }
 
         this.persist = false;
     }
@@ -121,7 +122,8 @@ public class Agent extends ServerPlayer {
         server.getPlayerList().broadcastAll(ClientboundEntityPositionSyncPacket.of(instance));
         instance.entityData.set(DATA_PLAYER_MODE_CUSTOMISATION, (byte) 0x7f); // show all model layers (incl. capes)
         // instance.debugWindow.setAnchor(Bukkit.getEntity(instance.getUUID()));
-        instance.debugWindow.setPosition(new Vector3d(instance.getX(), instance.getY() + 3, instance.getZ()));
+        if (instance.debugWindow != null)
+            instance.debugWindow.setPosition(new Vector3d(instance.getX(), instance.getY() + 3, instance.getZ()));
 
         instance.ready = true;
 
@@ -132,32 +134,27 @@ public class Agent extends ServerPlayer {
     }
 
     public void displayObservation(Observation observation) {
-        if (!UIElement.ALLOW_UPDATES) return;
+        if (debugWindow == null || !Debugger.isEnabled()) return;
         observationSectionControls.forEach(debugWindow::removeControl);
         observationSectionControls.clear();
 
         observationSectionControls.add(new TextControl(""));
         observationSectionControls.add(new TextControl("Latest Observation:"));
-        // observationSectionControls.add(new TextControl("Pitch", tensorString(observation.pitch())));
-        // observationSectionControls.add(new TextControl("Sprinting", tensorString(observation.sprinting())));
-        // observationSectionControls.add(new TextControl("Sneaking", tensorString(observation.sneaking())));
-        // observationSectionControls.add(new TextControl("On Ground", tensorString(observation.onGround())));
-        // observationSectionControls.add(new TextControl("Opponent Vec", tensorString(observation.opponentDirectionVec())));
-        // observationSectionControls.add(new TextControl("Opponent Distance", tensorString(observation.opponentDistance())));
-        // observationSectionControls.add(new TextControl("Opponent Velocity Vec", tensorString(observation.opponentVelocityVec())));
-        // observationSectionControls.add(new TextControl("Opponent Look Direction Vec", tensorString(observation.opponentLookDirectionVec())));
-        // observationSectionControls.add(new TextControl("Attack Cooldown", tensorString(observation.attackCooldown())));
-        // observationSectionControls.add(new TextControl("Health", this.getHealth() + "/" + this.getMaxHealth()));
+        observationSectionControls.add(new TextControl("Pitch", Arrays.toString(observation.pitch())));
+        observationSectionControls.add(new TextControl("Sprinting", Arrays.toString(observation.sprinting())));
+        observationSectionControls.add(new TextControl("Sneaking", Arrays.toString(observation.sneaking())));
+        observationSectionControls.add(new TextControl("On Ground", Arrays.toString(observation.onGround())));
+        observationSectionControls.add(new TextControl("Opponent Vec", Arrays.toString(observation.opponentDirectionVec())));
+        observationSectionControls.add(new TextControl("Opponent Distance", Arrays.toString(observation.opponentDistance())));
+        observationSectionControls.add(new TextControl("Opponent Velocity Vec", Arrays.toString(observation.opponentVelocityVec())));
+        observationSectionControls.add(new TextControl("Opponent Look Direction Vec", Arrays.toString(observation.opponentLookDirectionVec())));
+        observationSectionControls.add(new TextControl("Attack Cooldown", Arrays.toString(observation.attackCooldown())));
+        observationSectionControls.add(new TextControl("Health", this.getHealth() + "/" + this.getMaxHealth()));
 
 
         for (Control control : observationSectionControls) {
             debugWindow.addControl(control);
         }
-    }
-
-    public void displayInfo(Info info) {
-        if (!UIElement.ALLOW_UPDATES) return;
-        infoDisplayControl.setValue(String.valueOf(info.distanceToGoal()));
     }
 
     public boolean isReady() {
@@ -196,7 +193,7 @@ public class Agent extends ServerPlayer {
             // the game not gonna crash violently.
         }
 
-        if (UIElement.ALLOW_UPDATES) debugWindow.refresh();
+        if (debugWindow != null) debugWindow.refresh();
     }
 
     private void shakeOff() {

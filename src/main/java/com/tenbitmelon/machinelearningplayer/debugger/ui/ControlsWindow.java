@@ -1,5 +1,6 @@
 package com.tenbitmelon.machinelearningplayer.debugger.ui;
 
+import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.Control;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.TextControl;
 import com.tenbitmelon.machinelearningplayer.util.TextDisplayBuilder;
@@ -23,13 +24,13 @@ import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
 
 public class ControlsWindow extends UIElement {
 
-    final TextDisplay display = new TextDisplayBuilder(WORLD)
+    final TextDisplay display = Debugger.isEnabled() ? new TextDisplayBuilder(WORLD)
         .billboard(Display.Billboard.FIXED)
         .alignment(TextDisplay.TextAlignment.LEFT)
         .lineWidth(2000)
         .teleportDuration(1)
-        .build();
-    final TextDisplay displayBack = new TextDisplayBuilder(WORLD)
+        .build() : null;
+    final TextDisplay displayBack = Debugger.isEnabled() ? new TextDisplayBuilder(WORLD)
         .billboard(Display.Billboard.FIXED)
         .alignment(TextDisplay.TextAlignment.LEFT)
         .lineWidth(2000)
@@ -37,7 +38,7 @@ public class ControlsWindow extends UIElement {
         .textOpacity((byte) 4)
         .transformation(new Transformation(new Vector3f(1), new AxisAngle4f(0, 0, 0, 0), new Vector3f(1), new AxisAngle4f(0, 0, 0, 0)))
         .transformationMatrix(new Matrix4f().scale(-1, 1, 1))
-        .build();
+        .build() : null;
     private final ArrayList<Control> controls = new ArrayList<>();
 
     public ControlsWindow() {
@@ -45,16 +46,19 @@ public class ControlsWindow extends UIElement {
     }
 
     public void addControl(Control control) {
+        if (blockUpdate()) return;
         controls.add(control);
         dirty = true;
     }
 
     public void addText(String text) {
+        if (blockUpdate()) return;
         controls.add(new TextControl(Component.text(text)));
         dirty = true;
     }
 
     public void addText(String text, String value) {
+        if (blockUpdate()) return;
         controls.add(new TextControl(Component.text(text), Component.text(value)));
         dirty = true;
     }
@@ -66,7 +70,7 @@ public class ControlsWindow extends UIElement {
     }
 
     public void refresh() {
-        if (!ALLOW_UPDATES) return;
+        if (blockUpdate()) return;
         ArrayList<Component> labels = new ArrayList<>();
         ArrayList<Component> values = new ArrayList<>();
         int valueColumn = 0;
@@ -100,7 +104,7 @@ public class ControlsWindow extends UIElement {
 
     public void update() {
         super.update();
-        if (!ALLOW_UPDATES) return;
+        if (blockUpdate()) return;
 
         if (!dirty) return;
         dirty = false;
@@ -111,12 +115,15 @@ public class ControlsWindow extends UIElement {
     @Override
     public void destroy() {
         super.destroy();
-        display.remove();
-        displayBack.remove();
+        controls.forEach(Control::remove);
+        controls.clear();
+        if (display != null) display.remove();
+        if (displayBack != null) displayBack.remove();
     }
 
     @Override
     public boolean onInteract(PlayerInteractEntityEvent event) {
+        if (blockUpdate()) return false;
         if (super.onInteract(event)) return true;
 
         boolean handled = false;
@@ -133,6 +140,7 @@ public class ControlsWindow extends UIElement {
 
     @Override
     public void setPosition(Vector3d position, double direction) {
+        if (blockUpdate()) return;
         super.setPosition(position, direction);
 
         display.teleport(new Location(WORLD, position.x, position.y, position.z));

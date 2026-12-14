@@ -185,7 +185,7 @@ public class EvaluationManager {
     private static void runEvaluationStep() {
         if (!needsPostTickStep) {
             // Get action from model (inference mode)
-            logText = "Getting action for evaluation...";
+            if (Debugger.isEnabled()) logText = "Getting action for evaluation...";
 
             PointerScope scope = new PointerScope();
             try {
@@ -197,7 +197,7 @@ public class EvaluationManager {
                 Tensor actionTensor = actionResult.action().cpu();
 
                 // Step environment
-                logText = "Stepping environment...";
+                if (Debugger.isEnabled()) logText = "Stepping environment...";
                 float[] actionArray = new float[args.numEnvs * Action.ACTION_SPACE_SIZE];
                 actionTensor.data_ptr_float().get(actionArray);
                 environment.preTickStep(new Action(actionArray, 0));
@@ -210,7 +210,7 @@ public class EvaluationManager {
             }
         } else {
             // Process environment step results
-            logText = "Processing step results...";
+            if (Debugger.isEnabled()) logText = "Processing step results...";
 
             PointerScope scope = new PointerScope();
             try {

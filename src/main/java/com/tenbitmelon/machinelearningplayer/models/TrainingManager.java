@@ -4,7 +4,10 @@ import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.MachineLearningPlayer;
 import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.debugger.LeakLogger;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.*;
+import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.BooleanControl;
+import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.ButtonControl;
+import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.CounterControl;
+import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
 import com.tenbitmelon.machinelearningplayer.environment.Action;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import net.kyori.adventure.text.Component;
@@ -212,8 +215,6 @@ public class TrainingManager {
         System.out.println("deviceStats.allocated_bytes().current() = " + deviceStats.allocated_bytes().current());
         System.out.println("deviceStats.allocated_bytes().freed() = " + deviceStats.allocated_bytes().freed());
         System.out.println("deviceStats.allocated_bytes().peak() = " + deviceStats.allocated_bytes().peak());
-
-
     }
 
     public static void shutdown() {
@@ -399,7 +400,7 @@ public class TrainingManager {
 
 
     public static void epochSetup() {
-        logText = "Epoch Setup...";
+        if (Debugger.isEnabled()) logText = "Epoch Setup...";
         if (!scalarsInitialized) {
             throw new IllegalStateException(
                 "TrainingManager precomputed scalars are not initialized. setup() must be called with the ExperimentConfig that will actually be used before any training step runs.");
@@ -444,7 +445,7 @@ public class TrainingManager {
 
     public static void runPreTickStep() {
         PointerScope scope = new PointerScope();
-        logText = "Run Steps...";
+        if (Debugger.isEnabled()) logText = "Run Steps...";
         leakLogger.stepStart(iteration);
 
         /*
@@ -475,7 +476,7 @@ public class TrainingManager {
             )
             values[step] = value.flatten()
          */
-        logText = "Getting action and value for step " + step;
+        if (Debugger.isEnabled()) logText = "Getting action and value for step " + step;
 
         // with torch.no_grad():
         NoGradGuard noGrad = new NoGradGuard();
@@ -507,7 +508,7 @@ public class TrainingManager {
         logprobViews[step].copy_(actionResult.totalLogProbs());
 
 
-        logText = "Stepping environment for step " + step;
+        if (Debugger.isEnabled()) logText = "Stepping environment for step " + step;
         /*
         next_obs, reward, terminations, truncations, infos = envs.step(action.cpu().numpy())
          */
@@ -590,7 +591,7 @@ public class TrainingManager {
     }
 
     public static void finishEpoch() {
-        logText = "Finish Epoch...";
+        if (Debugger.isEnabled()) logText = "Finish Epoch...";
 
         PointerScope scope = new PointerScope();
         leakLogger.collectionEnd(iteration);

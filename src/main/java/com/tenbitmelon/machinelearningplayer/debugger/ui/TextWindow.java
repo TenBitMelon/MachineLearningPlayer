@@ -1,5 +1,6 @@
 package com.tenbitmelon.machinelearningplayer.debugger.ui;
 
+import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.util.TextDisplayBuilder;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
@@ -24,12 +25,12 @@ public class TextWindow extends UIElement {
     }
 
     public TextWindow(Display.Billboard billboard, TextDisplay.TextAlignment alignment) {
-        display = new TextDisplayBuilder(WORLD)
+        display = Debugger.isEnabled() ? new TextDisplayBuilder(WORLD)
             .billboard(billboard)
             .alignment(alignment)
             .lineWidth(2000)
             .teleportDuration(1)
-            .build();
+            .build() : null;
     }
 
     public void addLine(String line) {
@@ -37,6 +38,7 @@ public class TextWindow extends UIElement {
     }
 
     public void addLine(Component line) {
+        if (blockUpdate()) return;
         if (maxLines != 0 && lines.size() >= maxLines) {
             lines.removeFirst();
         }
@@ -64,6 +66,7 @@ public class TextWindow extends UIElement {
     }
 
     public void setLine(int index, Component line) {
+        if (blockUpdate()) return;
         if (index < 0) {
             index = lines.size() + index;
         } else if (index >= lines.size()) {
@@ -77,7 +80,7 @@ public class TextWindow extends UIElement {
 
     public void update() {
         super.update();
-        if (!ALLOW_UPDATES) return;
+        if (blockUpdate()) return;
 
         if (!dirty) return;
         dirty = false;
@@ -92,6 +95,7 @@ public class TextWindow extends UIElement {
 
     @Override
     public void setVisible(boolean b) {
+        if (blockUpdate()) return;
         super.setVisible(b);
         if (!b) {
             display.setTransformationMatrix(new Matrix4f().scale(0));
@@ -102,6 +106,7 @@ public class TextWindow extends UIElement {
 
     @Override
     public void setPosition(Vector3d position, double direction) {
+        if (blockUpdate()) return;
         super.setPosition(position, direction);
         display.teleport(new Location(WORLD, position.x, position.y, position.z));
         display.setRotation((float) direction - 180, 0);
@@ -110,6 +115,7 @@ public class TextWindow extends UIElement {
     @Override
     public void destroy() {
         super.destroy();
-        display.remove();
+        lines.clear();
+        if (display != null) display.remove();
     }
 }
