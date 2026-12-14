@@ -620,13 +620,11 @@ public class MinecraftRL extends Module {
     public Path saveCheckpoint(int iteration) {
         Path savePath = Path.of("training", args.experimentId, "model_files", iteration + ".pt");
 
-        try {
-            OutputArchive outputArchive = new OutputArchive();
-            Files.createDirectories(savePath);
+        try (OutputArchive outputArchive = new OutputArchive()) {
+            Files.createDirectories(savePath.getParent());
 
             this.save(outputArchive);
             outputArchive.save_to(savePath.toString());
-            outputArchive.close();
         } catch (IOException e) {
             throw new RuntimeException("Failed to save model checkpoint", e);
         }

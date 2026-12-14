@@ -131,6 +131,8 @@ public class TrainingManager {
         args.save();
 
         initScalars(args);
+        LOGGER.info("PPO settings gamma={} gaeLambda={} learningRate={} entCoef={}",
+            args.gamma, args.gaeLambda, args.learningRate, args.entCoef);
 
         device = new Device("cuda:0");
         trainingLogger = new TrainingLogger(args);
@@ -1191,7 +1193,10 @@ public class TrainingManager {
                 logMap.put("torch_allocated_bytes_current", allocatedBytes.current());
                 logMap.put("torch_reserved_bytes_current", reservedBytes.current());
                 logMap.put("torch_active_bytes_current", activeBytes.current());
-                logMap.put("javacpp_physical_bytes", Pointer.physicalBytes());
+                // The native working-set scan can stall the server thread for tens of seconds.
+                if (!args.featureFlags.contains(ExperimentConfig.FeatureFlag.SKIP_PHYSICAL_BYTES)) {
+                    logMap.put("javacpp_physical_bytes", Pointer.physicalBytes());
+                }
                 logMap.put("javacpp_pointer_count", Pointer.totalCount());
                 logMap.put("java_heap_used", heapUsed);
 

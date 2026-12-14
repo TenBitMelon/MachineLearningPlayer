@@ -26,7 +26,7 @@ public class ExperimentConfig {
     /**
      * The learning rate of the optimizer.
      */
-    public final float learningRate = 1.8e-4f;
+    public float learningRate = 1.8e-4f;
     /**
      * Toggle learning rate annealing for policy and value networks.
      */
@@ -34,11 +34,11 @@ public class ExperimentConfig {
     /**
      * The discount factor gamma.
      */
-    public final float gamma = 0.99f;
+    public float gamma = 0.99f;
     /**
      * The lambda for the general advantage estimation.
      */
-    public final float gaeLambda = 0.95f;
+    public float gaeLambda = 0.95f;
     /**
      * The number of mini-batches.
      */
@@ -63,7 +63,7 @@ public class ExperimentConfig {
     /**
      * Coefficient of the entropy.
      */
-    public final float entCoef = 0.01f;
+    public float entCoef = 0.01f;
     /**
      * Coefficient of the value function.
      */
@@ -187,6 +187,10 @@ public class ExperimentConfig {
     /** Copy inference settings for evaluation with a different environment count. */
     public ExperimentConfig copyWithNumEnvs(int newNumEnvs) {
         ExperimentConfig c = new ExperimentConfig();
+        c.gamma = gamma;
+        c.gaeLambda = gaeLambda;
+        c.learningRate = learningRate;
+        c.entCoef = entCoef;
         c.experimentId = experimentId;
         c.numEnvs = newNumEnvs;
         c.numSteps = numSteps;
@@ -272,6 +276,7 @@ public class ExperimentConfig {
         LEAK_PROBE,
         ALLOCATOR_SNAPSHOT,
         MINIMAL_LOGGING,
+        SKIP_PHYSICAL_BYTES,
         DEBUG_REPEATABILITY_TEST
     }
 }
