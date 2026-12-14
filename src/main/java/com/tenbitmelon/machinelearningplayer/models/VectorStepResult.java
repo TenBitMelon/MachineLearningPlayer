@@ -1,13 +1,15 @@
 package com.tenbitmelon.machinelearningplayer.models;
 
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
+import com.tenbitmelon.machinelearningplayer.environment.ServerObservation;
 import com.tenbitmelon.machinelearningplayer.environment.StepResult;
 import org.bytedeco.pytorch.Tensor;
 import org.bytedeco.pytorch.global.torch;
 
 import javax.annotation.Nullable;
 
-public record VectorStepResult(Observation[] observations, float[] rewards, boolean[] terminated,
+public record VectorStepResult(Observation[] observations, ServerObservation[] serverObservations, float[] rewards,
+                               boolean[] terminated,
                                boolean[] truncated, LoggedStatistics stats,
                                @Nullable Tensor nextValuePreReset, StepResult.Outcome[] outcomes) {
 
@@ -23,6 +25,18 @@ public record VectorStepResult(Observation[] observations, float[] rewards, bool
         return reshape;
     }
 
+    public static Tensor createServerObservationTensor(ServerObservation[] serverObservations) {
+        float[] obsData = new float[serverObservations.length * Observation.OBSERVATION_SPACE_SIZE];
+        for (int i = 0; i < serverObservations.length; i++) {
+            System.arraycopy(serverObservations[i].data(), 0, obsData, i * ServerObservation.SERVER_OBSERVATION_SPACE_SIZE, ServerObservation.SERVER_OBSERVATION_SPACE_SIZE);
+        }
+
+        Tensor tensor = torch.tensor(obsData);
+        Tensor reshape = tensor.reshape(serverObservations.length, ServerObservation.SERVER_OBSERVATION_SPACE_SIZE);
+        tensor.close();
+        return reshape;
+    }
+
     public int[] logicalOrTerminationsAndTruncations() {
         // stepResult.terminated() || stepResult.truncated();
         int[] ors = new int[terminated.length];
@@ -34,6 +48,10 @@ public record VectorStepResult(Observation[] observations, float[] rewards, bool
 
     public Tensor observationsTensor() {
         return VectorStepResult.createObservationTensor(observations);
+    }
+
+    public Tensor serverObservationsTensor() {
+        return VectorStepResult.createServerObservationTensor(serverObservations);
     }
 
     public int numTruncations() {

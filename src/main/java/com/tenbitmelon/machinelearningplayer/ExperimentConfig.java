@@ -24,21 +24,9 @@ import java.util.UUID;
 public class ExperimentConfig {
 
     /**
-     * The learning rate of the optimizer.
-     */
-    public float learningRate = 1.8e-4f;
-    /**
      * Toggle learning rate annealing for policy and value networks.
      */
     public final boolean annealLr = false;
-    /**
-     * The discount factor gamma.
-     */
-    public float gamma = 0.99f;
-    /**
-     * The lambda for the general advantage estimation.
-     */
-    public float gaeLambda = 0.95f;
     /**
      * The number of mini-batches.
      */
@@ -61,10 +49,6 @@ public class ExperimentConfig {
      */
     public final boolean clipVloss = true;
     /**
-     * Coefficient of the entropy.
-     */
-    public float entCoef = 0.01f;
-    /**
      * Coefficient of the value function.
      */
     public final float vfCoef = 0.5f;
@@ -77,6 +61,22 @@ public class ExperimentConfig {
      */
     @Nullable
     public final Float targetKl = 0.02f;
+    /**
+     * The learning rate of the optimizer.
+     */
+    public float learningRate = 0.0003f;
+    /**
+     * The discount factor gamma.
+     */
+    public float gamma = 0.99f;
+    /**
+     * The lambda for the general advantage estimation.
+     */
+    public float gaeLambda = 0.95f;
+    /**
+     * Coefficient of the entropy.
+     */
+    public float entCoef = 0.01f;
     /** Identifies the directory holding this run's configuration, logs, and checkpoints. */
     public String experimentId = UUID.randomUUID().toString();
     /**

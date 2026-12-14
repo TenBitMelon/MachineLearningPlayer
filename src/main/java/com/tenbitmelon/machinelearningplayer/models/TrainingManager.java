@@ -8,10 +8,7 @@ import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.BooleanControl
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.ButtonControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.CounterControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
-import com.tenbitmelon.machinelearningplayer.environment.Action;
-import com.tenbitmelon.machinelearningplayer.environment.Curriculum;
-import com.tenbitmelon.machinelearningplayer.environment.Observation;
-import com.tenbitmelon.machinelearningplayer.environment.SyncedVectorEnvironment;
+import com.tenbitmelon.machinelearningplayer.environment.*;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bytedeco.javacpp.Pointer;
@@ -78,8 +75,12 @@ public class TrainingManager {
     private static boolean scalarsInitialized = false;
     /** Shape: [numEnvs, Observation.OBSERVATION_SPACE_SIZE] */
     private static Tensor nextObs;
+    /** Shape: [numEnvs, ServerObservation.SERVER_OBSERVATION_SPACE_SIZE] */
+    private static Tensor nextServerObs;
     /** Shape: [numSteps, numEnvs, Observation.OBSERVATION_SPACE_SIZE] */
     private static Tensor observations;
+    /** Shape: [numSteps, numEnvs, ServerObservation.SERVER_OBSERVATION_SPACE_SIZE] */
+    private static Tensor serverObservations;
     /** Shape: [numSteps, numEnvs, Action.ACTION_SPACE_SIZE] */
     private static Tensor actions;
     /** Shape: [numSteps, numEnvs] */
@@ -114,6 +115,7 @@ public class TrainingManager {
     private static int numTerminations = 0;
     private static int numTruncations = 0;
     private static Tensor[] observationViews;
+    private static Tensor[] serverObservationViews;
     private static Tensor[] terminationViews;
     private static Tensor[] truncationViews;
     private static Tensor[] doneViews;
@@ -151,6 +153,7 @@ public class TrainingManager {
 
         TensorOptions deviceTensorOptions = new TensorOptions(device);
         observations = torch.zeros(new long[]{args.numSteps, args.numEnvs, Observation.OBSERVATION_SPACE_SIZE}, deviceTensorOptions);
+        serverObservations = torch.zeros(new long[]{args.numSteps, args.numEnvs, ServerObservation.SERVER_OBSERVATION_SPACE_SIZE}, deviceTensorOptions);
         actions = torch.zeros(new long[]{args.numSteps, args.numEnvs, Action.ACTION_SPACE_SIZE}, deviceTensorOptions);
         logprobs = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         rewards = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
@@ -162,6 +165,7 @@ public class TrainingManager {
         values = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
 
         observationViews = createStepViews(observations);
+        serverObservationViews = createStepViews(serverObservations);
         terminationViews = createStepViews(terminations);
         truncationViews = createStepViews(truncations);
         doneViews = createStepViews(dones);
@@ -227,6 +231,8 @@ public class TrainingManager {
     public static void shutdown() {
         closeStepViews(observationViews);
         observationViews = null;
+        closeStepViews(serverObservationViews);
+        serverObservationViews = null;
         closeStepViews(terminationViews);
         terminationViews = null;
         closeStepViews(truncationViews);
@@ -262,6 +268,10 @@ public class TrainingManager {
         if (nextObs != null) {
             nextObs.close();
             nextObs = null;
+        }
+        if (nextServerObs != null) {
+            nextServerObs.close();
+            nextServerObs = null;
         }
         if (nextTermination != null) {
             nextTermination.close();
@@ -350,6 +360,9 @@ public class TrainingManager {
             Tensor tensor = resetResult.observationsTensor();
             nextObs = tensor.to(device, torch.ScalarType.Float);
             tensor.close();
+            Tensor soTensor = resetResult.serverObservationsTensor();
+            nextServerObs = soTensor.to(device, torch.ScalarType.Float);
+            soTensor.close();
         }
 
         if (sprint) {
@@ -471,9 +484,12 @@ public class TrainingManager {
 
         // globalStep += args.numEnvs;
 
-        Tensor detached = nextObs.detach();
-        observationViews[step].copy_(detached);
-        detached.close();
+        try (Tensor detached = nextObs.detach()) {
+            observationViews[step].copy_(detached);
+        }
+        try (Tensor detached = nextServerObs.detach()) {
+            serverObservationViews[step].copy_(detached);
+        }
         terminationViews[step].copy_(nextTermination);
         truncationViews[step].copy_(nextTruncation);
         doneViews[step].copy_(nextDone);
@@ -490,8 +506,8 @@ public class TrainingManager {
 
         // with torch.no_grad():
         NoGradGuard noGrad = new NoGradGuard();
-        MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextLstmState, nextDone);
-        historicalOpponents.apply(nextObs, nextLstmState, nextDone, actionResult);
+        MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextServerObs, nextLstmState, nextDone);
+        historicalOpponents.apply(nextObs, nextServerObs, nextLstmState, nextDone, actionResult);
         int[] learnerMask = historicalOpponents.learnerMask();
         try (Tensor mask = torch.tensor(learnerMask)) {
             learnerMaskViews[step].copy_(mask);
@@ -566,6 +582,9 @@ public class TrainingManager {
         try (Tensor rawObs = stepResult.observationsTensor()) {
             nextObs.copy_(rawObs);
         }
+        try (Tensor rawServerObs = stepResult.serverObservationsTensor()) {
+            nextServerObs.copy_(rawServerObs);
+        }
 
         TensorOptions tensorOptions = new TensorOptions().device(new DeviceOptional(device)).dtype(new ScalarTypeOptional(torch.ScalarType.Float));
 
@@ -626,7 +645,7 @@ public class TrainingManager {
         advantages = torch.zeros_like(rewards).to(device)
          */
 
-        Tensor nextValueRaw = model.getValue(nextObs, nextLstmState, nextDone);
+        Tensor nextValueRaw = model.getValue(nextObs, nextServerObs, nextLstmState, nextDone);
         Tensor nextValue = nextValueRaw.reshape(-1); // (numEnvs, 1) -> (numEnvs,)
         nextValueRaw.close();
         advantages.zero_();
@@ -728,6 +747,8 @@ public class TrainingManager {
 
         /// [numSteps*numEnvs, obs_space]
         Tensor bObs = observations.reshape(-1, Observation.OBSERVATION_SPACE_SIZE); // (numSteps, numEnvs, OBSERVATION_SPACE_SIZE) -> (numSteps*numEnvs, OBSERVATION_SPACE_SIZE)
+        /// [numSteps*numEnvs, server_obs_space]
+        Tensor bServerObs = serverObservations.reshape(-1, ServerObservation.SERVER_OBSERVATION_SPACE_SIZE); // (numSteps, numEnvs, OBSERVATION_SPACE_SIZE) -> (numSteps*numEnvs, OBSERVATION_SPACE_SIZE)
         /// [numSteps*numEnvs]
         Tensor bLogProbs = logprobs.reshape(-1); // (numSteps, numEnvs) -> (numSteps*numEnvs,)
         /// [numSteps*numEnvs, action_space]
@@ -771,13 +792,14 @@ public class TrainingManager {
 
                 for (int step = 0; step < args.numSteps; step++) {
                     Tensor observation = observationViews[step];
+                    Tensor serverObservation = serverObservationViews[step];
                     Tensor done = doneViews[step];
                     Tensor action = actionViews[step];
                     Tensor expectedValue = valueViews[step];
                     Tensor expectedLogProbs = logprobViews[step];
                     Tensor learnerMask = learnerMaskViews[step];
 
-                    MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(observation, lstmState, done, action);
+                    MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(observation, serverObservation, lstmState, done, action);
                     lstmState.close();
                     lstmState = actionResult.lstmState();
 
@@ -876,11 +898,13 @@ public class TrainingManager {
                 Tensor lstmStateCell = initialLSTMState.cellState().index_select(1, mbenvinds); // (1, numEnvs, hidden_size) -> (1, envsPerBatch, hidden_size)
 
                 Tensor mbObs = bObs.index_select(0, mb_inds);
+                Tensor mbServerObs = bServerObs.index_select(0, mb_inds);
                 Tensor mbDones = bDones.index_select(0, mb_inds);
                 Tensor mbActions = bActions.index_select(0, mb_inds);
 
                 MinecraftRL.ActionAndValue actionAndValueResult = model.getActionAndValue(
                     mbObs, // (numSteps*numEnvs, OBSERVATION_SPACE_SIZE) -> (batchSize, OBSERVATION_SPACE_SIZE)
+                    mbServerObs, // (numSteps*numEnvs, SERVER_OBSERVATION_SPACE_SIZE) -> (batchSize, SERVER_OBSERVATION_SPACE_SIZE)
                     new MinecraftRL.LSTMState(lstmStateHidden, lstmStateCell),
                     mbDones, // (numSteps*numEnvs,) -> (batchSize,)
                     mbActions // (numSteps*numEnvs, ACTION_SPACE_SIZE) -> (batchSize, ACTION_SPACE_SIZE)
@@ -1230,6 +1254,7 @@ public class TrainingManager {
         lastGAELam.close();
         returns.close();
         bObs.close();
+        bServerObs.close();
         bLogProbs.close();
         bActions.close();
         bDones.close();

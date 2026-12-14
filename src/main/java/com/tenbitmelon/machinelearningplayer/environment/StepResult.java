@@ -6,6 +6,7 @@ import javax.annotation.Nullable;
 
 public record StepResult(
     Observation observation,
+    ServerObservation serverObservation,
     float reward,
     boolean terminated,
     boolean truncated,

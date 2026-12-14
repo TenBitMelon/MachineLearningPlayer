@@ -46,6 +46,7 @@ public class MinecraftEnvironment {
     public Agent agent;
     public LivingEntity targetEntity;
     public Action lastAction;
+    private MinecraftEnvironment targetEnvironment;
     private double terrainScale = 1f;
     // TextWindow environmentLog;
     private int currentStep = 0;
@@ -216,6 +217,25 @@ public class MinecraftEnvironment {
 
     public void setTarget(LivingEntity target) {
         this.targetEntity = target;
+        this.targetEnvironment = null;
+    }
+
+    public void setTarget(MinecraftEnvironment target) {
+        this.targetEntity = target.agent;
+        this.targetEnvironment = target;
+    }
+
+    public ServerObservation getServerObservation() {
+        if (CURRENT_MODE != MachineLearningPlayer.Mode.TRAINING) {
+            return null;
+        }
+
+        return new ServerObservation(
+            targetEntity.getHealth() / targetEntity.getMaxHealth(),
+            targetEnvironment.agent.getAttackStrengthScale(0.0f),
+            (float) Math.clamp(targetEnvironment.ticksActionUse / 20.0, 0f, 1f),
+            targetEnvironment.lastAction
+        );
     }
 
     public Observation getObservation() {
@@ -533,6 +553,7 @@ public class MinecraftEnvironment {
         boolean truncated = this.currentStep > this.args.maxEnvironmentSteps;
 
         Observation observation = getObservation();
+        ServerObservation serverObservation = getServerObservation();
 
         LoggedStatistics stats = new LoggedStatistics();
         stats.addBowSelectedSteps(lastSlotSelected == 1);
@@ -549,6 +570,7 @@ public class MinecraftEnvironment {
 
         return new StepResult(
             observation,
+            serverObservation,
             reward,
             terminated,
             truncated,

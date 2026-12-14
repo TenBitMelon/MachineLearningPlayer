@@ -2,6 +2,7 @@ package com.tenbitmelon.machinelearningplayer.models;
 
 import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
+import com.tenbitmelon.machinelearningplayer.environment.ServerObservation;
 import com.tenbitmelon.machinelearningplayer.util.distributions.Categorical;
 import com.tenbitmelon.machinelearningplayer.util.distributions.Normal;
 import org.bytedeco.javacpp.LongPointer;
@@ -27,6 +28,7 @@ public class MinecraftRL extends Module {
     private static final Scalar SCALAR_0 = new Scalar(0);
     final ExperimentConfig args;
     final SequentialImpl network;
+    final SequentialImpl soNetwork;
     final LSTMImpl lstm;
     final SequentialImpl localHeightmapConv;
     final LinearImpl actorCategorical;
@@ -113,6 +115,36 @@ public class MinecraftRL extends Module {
 
         register_module("network", network);
         this.network = network;
+
+
+        /*
+        Privileged information for the critic only
+         */
+
+        long serverObservationSize = ServerObservation.SERVER_OBSERVATION_SPACE_SIZE;
+
+        LinearImpl soLinear1 = createLinearLayer(serverObservationSize, 64, device, initializeWeights);
+        TanhImpl soTanh1 = new TanhImpl();
+        LinearImpl soLinear2 = createLinearLayer(64, 32, device, initializeWeights);
+        TanhImpl soTanh2 = new TanhImpl();
+
+        SequentialImpl soNetwork = new SequentialImpl();
+        soNetwork.push_back("so_linear1", soLinear1);
+
+
+        if (args.featureFlags.contains(ExperimentConfig.FeatureFlag.LAYER_NORM)) {
+            LayerNormOptions layerNormOptions = new LayerNormOptions(new LongPointer(64));
+            LayerNormImpl layerNorm = new LayerNormImpl(layerNormOptions);
+            soNetwork.push_back("so_layer_norm", layerNorm);
+        }
+
+
+        soNetwork.push_back("so_tanh1", soTanh1);
+        soNetwork.push_back("so_linear2", soLinear2);
+        soNetwork.push_back("so_tanh2", soTanh2);
+
+        register_module("so_network", soNetwork);
+        this.soNetwork = soNetwork;
 
 
         /*
@@ -278,7 +310,7 @@ public class MinecraftRL extends Module {
     }
 
     // Tensor observation is [B, OBSERVATION_SPACE_SIZE]
-    public States getStates(Tensor observationTensor, LSTMState lstmState, Tensor done) {
+    public States getStates(Tensor observationTensor, Tensor serverObservationTensor, LSTMState lstmState, Tensor done) {
         PointerScope scope = new PointerScope();
         /*
         height = x[:, -self.local_heightmap_conv[0][0].in_channels * self.local_heightmap_conv[0][0].kernel_size[0] ** 2 :].reshape(-1, 1, 7, 7)
@@ -406,49 +438,65 @@ public class MinecraftRL extends Module {
         LSTMState lstmState1 = new LSTMState(hiddenState, cellState);
         lstmState1.retainReference();
 
+
+        /*
+        so_hidden = soNetork(serverObservation);
+         */
+
+
+        Tensor soHiddenTensor = serverObservationTensor == null ? null : this.soNetwork.forward(serverObservationTensor); // size (B, 64)
+
         scope.close();
 
         /*
         return new_hidden, lstm_state
          */
-        return new States(newHiddenTensor, lstmState1);
+        return new States(newHiddenTensor, soHiddenTensor, lstmState1);
     }
 
     /**
      * Get the value from the critic head.
      *
-     * @param observation Shape: (numEnvs, OBSERVATION_SPACE_SIZE)
-     * @param lstmState   LSTM state containing hidden and cell states.
-     * @param done        Shape: (numEnvs, 1) - 1 if done, 0 otherwise.
+     * @param observation       Shape: (numEnvs, OBSERVATION_SPACE_SIZE)
+     * @param serverObservation Shape: (numEnvs, SERVER_OBSERVATION_SPACE_SIZE)
+     * @param lstmState         LSTM state containing hidden and cell states.
+     * @param done              Shape: (numEnvs, 1) - 1 if done, 0 otherwise.
      * @return Shape (numEnvs, 1) - the value for each environment.
      */
-    public Tensor getValue(Tensor observation, LSTMState lstmState, Tensor done) {
+    public Tensor getValue(Tensor observation, Tensor serverObservation, LSTMState lstmState, Tensor done) {
         /*
         hidden, _ = self.get_states(x, lstm_state, done)
          */
 
-        States states = this.getStates(observation, lstmState, done);
+        States states = this.getStates(observation, serverObservation, lstmState, done);
         Tensor hidden = states.newHiddenTensor;
+        Tensor soHidden = states.soHiddenTensor;
 
+        TensorVector combinedHidden = new TensorVector(hidden, soHidden);
+        Tensor criticInput = torch.cat(combinedHidden, -1);
 
         /*
         return self.critic(hidden)
          */
-        Tensor forward = this.critic.forward(hidden);
+        Tensor forward = this.critic.forward(criticInput);
+
+        criticInput.close();
+        combinedHidden.close();
         states.close();
+
         return forward;
     }
 
-    public ActionAndValue getActionAndValue(Tensor nextObs, LSTMState nextLstmState, Tensor nextDone) {
-        return getActionAndValue(nextObs, nextLstmState, nextDone, null);
+    public ActionAndValue getActionAndValue(Tensor nextObs, Tensor nextServerObs, LSTMState nextLstmState, Tensor nextDone) {
+        return getActionAndValue(nextObs, nextServerObs, nextLstmState, nextDone, null);
     }
 
-    public ActionAndValue getActionAndValue(Tensor observation, LSTMState lstmState, Tensor done,
+    public ActionAndValue getActionAndValue(Tensor observation, @Nullable Tensor serverObservation, LSTMState lstmState, Tensor done,
                                             @Nullable Tensor action) {
         /*
         hidden, lstm_state = self.get_states(x, lstm_state, done)
          */
-        States states = this.getStates(observation, lstmState, done);
+        States states = this.getStates(observation, serverObservation, lstmState, done);
         Tensor hidden = states.newHiddenTensor; // (seqLen * batchSize, input_size)
 
         PointerScope scope = new PointerScope();
@@ -747,10 +795,11 @@ public class MinecraftRL extends Module {
      * @param newHiddenTensor Shape (numEnvs, batchSize, hiddenSize)
      * @param lstmState       The LSTM state after processing the observation.
      */
-    public record States(Tensor newHiddenTensor, LSTMState lstmState) implements AutoCloseable {
+    public record States(Tensor newHiddenTensor, Tensor soHiddenTensor, LSTMState lstmState) implements AutoCloseable {
         @Override
         public void close() {
             newHiddenTensor.close();
+            soHiddenTensor.close();
             lstmState.close();
         }
     }

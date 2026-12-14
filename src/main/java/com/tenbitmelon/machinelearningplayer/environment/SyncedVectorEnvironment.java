@@ -35,8 +35,8 @@ public class SyncedVectorEnvironment {
         for (int i = 0; i < numEnvs; i++) {
             environments[i] = new MinecraftEnvironment(args);
             if (i % 2 == 1) {
-                environments[i].setTarget(environments[i - 1].agent);
-                environments[i - 1].setTarget(environments[i].agent);
+                environments[i].setTarget(environments[i - 1]);
+                environments[i - 1].setTarget(environments[i]);
             }
         }
     }
@@ -49,6 +49,7 @@ public class SyncedVectorEnvironment {
 
     public VectorResetResult reset() {
         Observation[] observations = new Observation[numEnvs];
+        ServerObservation[] serverObservations = new ServerObservation[numEnvs];
 
         for (int i = 0; i < numEnvs; i += 2) {
             int initialStep = firstReset
@@ -60,9 +61,10 @@ public class SyncedVectorEnvironment {
         firstReset = false;
         for (int i = 0; i < numEnvs; i++) {
             observations[i] = environments[i].getObservation();
+            serverObservations[i] = environments[i].getServerObservation();
         }
 
-        return new VectorResetResult(observations);
+        return new VectorResetResult(observations, serverObservations);
     }
 
     public void preTickStep(float[] action) {
@@ -72,8 +74,8 @@ public class SyncedVectorEnvironment {
     }
 
     public VectorStepResult postTickStep(MinecraftRL model, MinecraftRL.LSTMState nextLstmState, Device device) {
-        // LOGGER.debug("Post tick stepping in SyncedVectorEnvironment");
         Observation[] observations = new Observation[numEnvs];
+        ServerObservation[] serverObservations = new ServerObservation[numEnvs];
         float[] rewards = new float[numEnvs];
 
         boolean[] terminated = new boolean[numEnvs];
@@ -84,7 +86,6 @@ public class SyncedVectorEnvironment {
         StepResult.Outcome[] outcomes = new StepResult.Outcome[numEnvs];
 
         for (int i = 0; i < numEnvs; i += 2) {
-
             StepResult stepResult = environments[i].postTickStep();
             rewards[i] = stepResult.reward();
             terminated[i] = stepResult.terminated();
@@ -104,6 +105,8 @@ public class SyncedVectorEnvironment {
 
             observations[i] = stepResult.observation();
             observations[i + 1] = oppositeStepResult.observation();
+            serverObservations[i] = stepResult.serverObservation();
+            serverObservations[i + 1] = oppositeStepResult.serverObservation();
         }
 
         Tensor nextValuePreReset = null;
@@ -114,20 +117,25 @@ public class SyncedVectorEnvironment {
                 .asLongStream()
                 .toArray();
 
-            Observation[] picked = Arrays.stream(pickedIndices)
+            Observation[] pickedObservations = Arrays.stream(pickedIndices)
                 .mapToObj(i -> observations[(int) i])
                 .toArray(Observation[]::new);
 
-            if (picked.length > 0) {
+            ServerObservation[] pickedServerObservations = Arrays.stream(pickedIndices)
+                .mapToObj(i -> serverObservations[(int) i])
+                .toArray(ServerObservation[]::new);
+
+            if (pickedObservations.length > 0) {
                 NoGradGuard noGrad = new NoGradGuard();
                 Tensor indices = torch.tensor(pickedIndices)
                     .to(device, torch.ScalarType.Long);
 
-                Tensor observationTensor = VectorStepResult.createObservationTensor(picked).to(device, torch.ScalarType.Float);
+                Tensor observationTensor = VectorStepResult.createObservationTensor(pickedObservations).to(device, torch.ScalarType.Float);
+                Tensor serverObservationTensor = VectorStepResult.createServerObservationTensor(pickedServerObservations).to(device, torch.ScalarType.Float);
                 MinecraftRL.LSTMState pickedLSTMState = nextLstmState.reshapeForPickedEnvs(truncated);
-                Tensor zerosLikePicked = zerosLikeNumEnvs.narrow(0, 0, picked.length);
+                Tensor zerosLikePicked = zerosLikeNumEnvs.narrow(0, 0, pickedObservations.length);
 
-                Tensor nextValuePreResetA = model.getValue(observationTensor, pickedLSTMState, zerosLikePicked);
+                Tensor nextValuePreResetA = model.getValue(observationTensor, serverObservationTensor, pickedLSTMState, zerosLikePicked);
                 nextValuePreReset = zerosLikeNumEnvs.index_copy(0, indices, nextValuePreResetA.reshape(-1)); // (numEnvs,1) -> (numEnvs,)
                 nextValuePreResetA.close();
 
@@ -147,6 +155,7 @@ public class SyncedVectorEnvironment {
 
         return new VectorStepResult(
             observations,
+            serverObservations,
             rewards,
             terminated,
             truncated,

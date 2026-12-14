@@ -191,7 +191,7 @@ public class EvaluationManager {
             try {
                 AutogradState.get_tls_state().set_grad_mode(false); // with torch.no_grad():
 
-                MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextLstmState, nextDone);
+                MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, null, nextLstmState, nextDone);
                 nextLstmState.copy_(actionResult.lstmState());
 
                 Tensor actionTensor = actionResult.action().cpu();
