@@ -4,7 +4,7 @@ import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.MachineLearningPlayer;
 import com.tenbitmelon.machinelearningplayer.agent.Agent;
 import com.tenbitmelon.machinelearningplayer.agent.EntityPlayerActionPack;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
+import com.tenbitmelon.machinelearningplayer.models.LoggedStatistics;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -510,18 +510,23 @@ public class MinecraftEnvironment {
             hitTargetWithArrow = true;
         }
 
+        StepResult.Outcome outcome = null;
+
         if (myHealth <= 0 && targetHealth > 0) {
             // I LOST (I died, other is still up)
             reward += rewards.loss;
             terminated = true;
+            outcome = StepResult.Outcome.LOSS;
         } else if (myHealth > 0 && targetHealth <= 0) {
             // I WON (I am alive, other died)
             reward += rewards.win;
             terminated = true;
+            outcome = StepResult.Outcome.WIN;
         } else if (myHealth <= 0 && targetHealth <= 0) {
             // DRAW / DOUBLE KO (Both died in the same tick)
             reward += rewards.draw; // Penalty for dying, but not as bad as losing outright
             terminated = true;
+            outcome = StepResult.Outcome.DRAW;
         }
 
         // I shouldn't be awarding because of truncation
@@ -549,7 +554,8 @@ public class MinecraftEnvironment {
             truncated,
             myHealth,
             targetHealth,
-            stats
+            stats,
+            outcome
         );
     }
 

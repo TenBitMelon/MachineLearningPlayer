@@ -1,17 +1,17 @@
 package com.tenbitmelon.machinelearningplayer.debugger.ui;
 
 import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
+import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.Control;
 import com.tenbitmelon.machinelearningplayer.util.InteractionBuilder;
 import com.tenbitmelon.machinelearningplayer.util.TextDisplayBuilder;
 import org.bukkit.Color;
-import org.bukkit.entity.Display;
-import org.bukkit.entity.Entity;
-import org.bukkit.entity.Interaction;
-import org.bukkit.entity.TextDisplay;
+import org.bukkit.entity.*;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.util.Vector;
 import org.joml.Matrix4f;
 import org.joml.Vector3d;
+
+import java.util.UUID;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
 
@@ -62,8 +62,11 @@ public abstract class UIElement {
 
     public boolean onInteract(PlayerInteractEntityEvent event) {
         if (blockUpdate()) return false;
-        if (Debugger.AWAITING_ANCHOR.containsKey(event.getPlayer().getUniqueId()) && Debugger.AWAITING_ANCHOR.get(event.getPlayer().getUniqueId()).equals(this)) {
-            if (!event.getPlayer().isSneaking()) {
+        Player player = event.getPlayer();
+        UUID uniqueId = player.getUniqueId();
+
+        if (Debugger.AWAITING_ANCHOR.containsKey(uniqueId) && Debugger.AWAITING_ANCHOR.get(uniqueId).equals(this)) {
+            if (!player.isSneaking()) {
                 if (event.getRightClicked() instanceof Display || event.getRightClicked() instanceof Interaction) {
                     return false; // Prevents anchoring to another TextDisplay
                 }
@@ -71,7 +74,7 @@ public abstract class UIElement {
             }
 
             //     Attach this display to the anchor
-            Debugger.AWAITING_ANCHOR.remove(event.getPlayer().getUniqueId());
+            Debugger.AWAITING_ANCHOR.remove(uniqueId);
 
             this.anchorText.setBackgroundColor(null);
             this.update();
@@ -81,12 +84,12 @@ public abstract class UIElement {
 
         if (!event.getRightClicked().equals(anchorInteraction)) return false;
 
-        if (event.getPlayer().isSneaking()) {
+        if (player.isSneaking()) {
             //     Prepare to anchor the display
             if (this.anchorEntity != null) {
                 this.anchorEntity = null;
             } else {
-                Debugger.AWAITING_ANCHOR.put(event.getPlayer().getUniqueId(), this);
+                Debugger.AWAITING_ANCHOR.put(uniqueId, this);
                 this.anchorText.setBackgroundColor(Color.AQUA);
             }
             this.update();
@@ -94,14 +97,28 @@ public abstract class UIElement {
         }
 
         // Just move the display
-        if (Debugger.DRAGGED_ELEMENTS.containsKey(event.getPlayer().getUniqueId())) {
-            Debugger.DRAGGED_ELEMENTS.remove(event.getPlayer().getUniqueId());
+        if (Debugger.DRAGGED_ELEMENTS.containsKey(uniqueId)) {
+            Debugger.DRAGGED_ELEMENTS.remove(uniqueId);
             this.anchorText.setBackgroundColor(null);
         } else {
-            Debugger.DRAGGED_ELEMENTS.put(event.getPlayer().getUniqueId(), this);
+            Debugger.DRAGGED_ELEMENTS.put(uniqueId, this);
             this.anchorText.setBackgroundColor(Color.GREEN);
         }
         this.update();
+        return true;
+    }
+
+    public boolean onLookAt(Entity targetEntity, Player player) {
+        if (blockUpdate()) return false;
+        this.anchorText.text(this.anchorText.text().shadowColor(null));
+
+        if (!anchorInteraction.equals(targetEntity)) return false;
+
+        UUID uniqueId = player.getUniqueId();
+        if (Debugger.DRAGGED_ELEMENTS.containsKey(uniqueId)) return false;
+
+        this.anchorText.text(this.anchorText.text().shadowColor(Control.HOVERED_SHADOW));
+
         return true;
     }
 

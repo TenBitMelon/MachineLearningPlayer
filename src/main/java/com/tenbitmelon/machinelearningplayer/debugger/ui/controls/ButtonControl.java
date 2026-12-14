@@ -19,6 +19,7 @@ public class ButtonControl extends Control {
     public @NotNull Component renderValue() {
         return Component.text("[")
             .append(label)
-            .append(Component.text("]")).clickEvent(ClickEvent.callback((audience -> callback.run())));
+            .append(Component.text("]")).clickEvent(ClickEvent.callback((audience -> callback.run())))
+            .shadowColor(hovered ? HOVERED_SHADOW : null);
     }
 }

@@ -12,6 +12,8 @@ import org.bytedeco.pytorch.global.torch;
 
 import javax.annotation.Nullable;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER;
@@ -615,13 +617,21 @@ public class MinecraftRL extends Module {
         return this.lstm.options().hidden_size().get();
     }
 
-    public void saveCheckpoint(int iteration) {
-        OutputArchive outputArchive = new OutputArchive();
-        File folder = new File("training/" + args.experimentId + "/model_files/");
-        folder.mkdirs();
-        this.save(outputArchive);
-        outputArchive.save_to("training/" + args.experimentId + "/model_files/" + iteration + ".pt");
-        outputArchive.close();
+    public Path saveCheckpoint(int iteration) {
+        Path savePath = Path.of("training", args.experimentId, "model_files", iteration + ".pt");
+
+        try {
+            OutputArchive outputArchive = new OutputArchive();
+            Files.createDirectories(savePath);
+
+            this.save(outputArchive);
+            outputArchive.save_to(savePath.toString());
+            outputArchive.close();
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to save model checkpoint", e);
+        }
+
+        return savePath;
     }
 
     public void loadCheckpoint(Integer iteration) {

@@ -23,6 +23,6 @@ public class EnumControl<T extends Enum<T>> extends Control {
             T[] enumConstants = currentValue.getDeclaringClass().getEnumConstants();
             int nextOrdinal = (currentValue.ordinal() + 1) % enumConstants.length;
             setter.accept(enumConstants[nextOrdinal]);
-        })));
+        }))).shadowColor(hovered ? HOVERED_SHADOW : null);
     }
 }

@@ -10,11 +10,15 @@ import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import com.tenbitmelon.machinelearningplayer.util.Utils;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.util.RayTraceResult;
 import org.joml.Vector3d;
 import org.slf4j.event.Level;
 
@@ -124,13 +128,22 @@ public class Debugger {
         @EventHandler(ignoreCancelled = true)
         public void onPlayerMove(PlayerMoveEvent event) {
             if (!isEnabled()) return;
-            if (!DRAGGED_ELEMENTS.containsKey(event.getPlayer().getUniqueId())) {
+            Player player = event.getPlayer();
+            if (DRAGGED_ELEMENTS.containsKey(player.getUniqueId())) {
+                UIElement uiElement = DRAGGED_ELEMENTS.get(player.getUniqueId());
+                Location location = player.getLocation();
+                double facing = Utils.roundRotation(location.getYaw(), 8);
+                uiElement.setPosition(location.getDirection().toVector3d().mul(2).add(player.getEyeLocation().toVector().toVector3d()), facing);
                 return;
             }
-            UIElement uiElement = DRAGGED_ELEMENTS.get(event.getPlayer().getUniqueId());
-            double facing = Utils.roundRotation(event.getPlayer().getLocation().getYaw(), 8);
-            uiElement.setPosition(event.getPlayer().getLocation().getDirection().toVector3d().mul(2).add(event.getPlayer().getEyeLocation().toVector().toVector3d()), facing);
 
+            RayTraceResult rayTraceResult = player.rayTraceEntities(4);
+            Entity hitEntity = rayTraceResult == null ? null : rayTraceResult.getHitEntity();
+            for (UIElement element : elements) {
+                if (element.onLookAt(hitEntity, player)) {
+                    return;
+                }
+            }
         }
 
         @EventHandler(ignoreCancelled = true)

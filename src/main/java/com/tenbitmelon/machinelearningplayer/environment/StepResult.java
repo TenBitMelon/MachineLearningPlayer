@@ -1,6 +1,8 @@
 package com.tenbitmelon.machinelearningplayer.environment;
 
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
+import com.tenbitmelon.machinelearningplayer.models.LoggedStatistics;
+
+import javax.annotation.Nullable;
 
 public record StepResult(
     Observation observation,
@@ -9,9 +11,14 @@ public record StepResult(
     boolean truncated,
     float myHealth,
     float targetHealth,
-    LoggedStatistics stats
+    LoggedStatistics stats,
+    @Nullable Outcome outcome
 ) {
     public int logicalOrTerminationAndTruncation() {
         return (terminated || truncated) ? 1 : 0;
+    }
+
+    public enum Outcome {
+        WIN, LOSS, DRAW
     }
 }

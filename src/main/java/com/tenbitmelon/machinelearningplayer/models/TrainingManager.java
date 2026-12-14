@@ -23,6 +23,7 @@ import org.bytedeco.pytorch.global.torch;
 import org.bytedeco.pytorch.global.torch_cuda;
 
 import javax.annotation.Nullable;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -327,11 +328,9 @@ public class TrainingManager {
         }
     }
 
-    // Placeholder for future implementation
     public static void trainingStep() {
         if (CURRENT_MODE != MachineLearningPlayer.Mode.TRAINING) return;
         if (!runTraining) return;
-
 
         if (!environment.isReady()) {
             Bukkit.broadcast(Component.text("Environment is not ready for training."));
@@ -558,7 +557,7 @@ public class TrainingManager {
         VectorStepResult stepResult = environment.postTickStep(model, nextLstmState, device);
         for (int i = 0; i < args.numEnvs; i += 2) {
             if (stepResult.terminated()[i] || stepResult.truncated()[i]) {
-                historicalOpponents.resetPair(i / 2);
+                historicalOpponents.applyResult(i / 2, stepResult.outcomes()[i]);
             }
         }
 
@@ -762,7 +761,7 @@ public class TrainingManager {
             try (NoGradGuard guard = new NoGradGuard()) {
                 // Run back the recorded trajectories to see if they match
                 // Measuring maximum absolute log-probability difference, maximum absolute value-prediction difference
-                
+
                 MinecraftRL.LSTMState lstmState = initialLSTMState.clone();
 
                 Tensor valueDiffs = torch.ones(args.numSteps).neg_();
@@ -811,19 +810,16 @@ public class TrainingManager {
         for epoch in range(args.update_epochs):
             */
 
-        Tensor vLossTensor = null;
-        Tensor pgLossTensor = null;
-        Tensor entropyLossTensor = null;
-
-        Tensor approxKlTensor = null;
-        Tensor oldApproxKlTensor = null;
-        Tensor clipFracTensor = torch.zeros(new long[]{1}, new TensorOptions(device));
-        int numClipFracs = 0;
-
-        double approxKl = 0;
-
         for (int epoch = 0; epoch < args.updateEpochs; epoch++) {
             PointerScope epochScope = new PointerScope();
+
+            int learnerRowTotal = 0;
+            Tensor approxKLTotal = torch.zeros(new long[]{1}, new TensorOptions(device));
+            Tensor oldApproxKLTotal = torch.zeros(new long[]{1}, new TensorOptions(device));
+            Tensor vLossTotal = torch.zeros(new long[]{1}, new TensorOptions(device));
+            Tensor pgLossTotal = torch.zeros(new long[]{1}, new TensorOptions(device));
+            Tensor entropyLossTotal = torch.zeros(new long[]{1}, new TensorOptions(device));
+            Tensor clipFracTotal = torch.zeros(new long[]{1}, new TensorOptions(device));
 
             /*
             np.random.shuffle(envinds)
@@ -863,6 +859,7 @@ public class TrainingManager {
                     continue;
                 }
 
+                int learnerRowCount = Math.toIntExact(learnerRows.numel());
 
                 /*
                 _, newlogprob, entropy, newvalue, _ = agent.get_action_and_value(
@@ -915,20 +912,23 @@ public class TrainingManager {
 
                 AutogradState.get_tls_state().set_grad_mode(false); // with torch.no_grad():
 
-                if (oldApproxKlTensor != null) oldApproxKlTensor.close();
-                oldApproxKlTensor = logRatio.neg().mean();
+                Tensor oldApproxKlTensor = logRatio.neg().mean();
                 Tensor ratioSub = ratio.sub(SCALAR_ONE);
                 Tensor subLogRa = ratioSub.sub(logRatio);
-                if (approxKlTensor != null) approxKlTensor.close();
-                approxKlTensor = subLogRa.mean();
+                Tensor approxKlTensor = subLogRa.mean();
                 Tensor subAbs = ratioSub.abs();
                 Tensor subAbsGT = subAbs.gt(SCALAR_CLIP_COEF);
                 Tensor toFloat = subAbsGT.to(torch.ScalarType.Float);
                 Tensor floatMean = toFloat.mean();
-                clipFracTensor.add_(floatMean);
-                numClipFracs++;
 
-                floatMean.close();
+                try (Scalar count = new Scalar(learnerRowCount)) {
+                    oldApproxKLTotal.add_(oldApproxKlTensor.mul_(count));
+                    approxKLTotal.add_(approxKlTensor.mul_(count));
+                }
+
+                approxKlTensor.close();
+                oldApproxKlTensor.close();
+
                 ratioSub.close();
                 subLogRa.close();
                 subAbs.close();
@@ -971,8 +971,7 @@ public class TrainingManager {
                 Tensor pgLoss2 = mbAdvantages.neg().mul(
                     torch.clamp(ratio, SCALAR_1_SUB_CLIP_COEF, SCALAR_1_ADD_CLIP_COEF)
                 );
-                if (pgLossTensor != null) pgLossTensor.close();
-                pgLossTensor = torch.max(pgLoss1, pgLoss2).mean();
+                Tensor pgLoss = torch.max(pgLoss1, pgLoss2).mean();
 
                 /*
                 newvalue = newvalue.view(-1)
@@ -986,9 +985,7 @@ public class TrainingManager {
                 Tensor bReturnsMbInds = bReturns.index_select(0, mb_inds); // (numSteps*numEnvs,) -> (batchSize,)
                 Tensor bValueMbInds = bValues.index_select(0, mb_inds); // (numSteps*numEnvs,) -> (batchSize,)
 
-
-                if (vLossTensor != null) vLossTensor.close();
-
+                Tensor vLoss;
                 if (args.clipVloss) {
                     /*
                     v_loss_unclipped = (newvalue - b_returns[mb_inds]) ** 2
@@ -1014,7 +1011,7 @@ public class TrainingManager {
 
                     Tensor vLossClipped = vClipped.sub(bReturnsMbInds).square();
                     Tensor vLossMax = torch.max(vLossUnclipped, vLossClipped);
-                    vLossTensor = vLossMax.mean().mul(SCALAR_0_5);
+                    vLoss = vLossMax.mean().mul(SCALAR_0_5);
                     vLossUnclipped.close();
                     vClipped.close();
                     vLossClipped.close();
@@ -1024,7 +1021,7 @@ public class TrainingManager {
                     else:
                         v_loss = 0.5 * ((newvalue - b_returns[mb_inds]) ** 2).mean()
                      */
-                    vLossTensor = newvalue.sub(bReturnsMbInds).square().mean().mul(SCALAR_0_5);
+                    vLoss = newvalue.sub(bReturnsMbInds).square().mean().mul(SCALAR_0_5);
                 }
 
                 /*
@@ -1032,12 +1029,11 @@ public class TrainingManager {
                 loss = pg_loss - args.ent_coef * entropy_loss + v_loss * args.vf_coef
                 */
 
-                if (entropyLossTensor != null) entropyLossTensor.close();
-                entropyLossTensor = actionAndValueResult.totalEntropy().index_select(0, learnerRows).mean();
-                Tensor loss = pgLossTensor.sub(
-                    entropyLossTensor.mul(SCALAR_ENT_COEF)
+                Tensor entropyLoss = actionAndValueResult.totalEntropy().index_select(0, learnerRows).mean();
+                Tensor loss = pgLoss.sub(
+                    entropyLoss.mul(SCALAR_ENT_COEF)
                 ).add(
-                    vLossTensor.mul(SCALAR_VF_COEF)
+                    vLoss.mul(SCALAR_VF_COEF)
                 );
 
                 /*
@@ -1052,7 +1048,18 @@ public class TrainingManager {
                 torch.clip_grad_norm_(modelParameters, args.maxGradNorm);
                 optimizer.step();
 
+                try (NoGradGuard ignored = new NoGradGuard(); Scalar count = new Scalar(learnerRowCount);
+                     Tensor weightedClip = floatMean.detach().mul(count);
+                     Tensor weightedPolicy = pgLoss.detach().mul(count);
+                     Tensor weightedEntropy = entropyLoss.detach().mul(count);
+                     Tensor weightedValue = vLoss.detach().mul(count)) {
+                    clipFracTotal.add_(weightedClip);
+                    pgLossTotal.add_(weightedPolicy);
+                    entropyLossTotal.add_(weightedEntropy);
+                    vLossTotal.add_(weightedValue);
+                }
 
+                floatMean.close();
                 actionAndValueResult.close();
                 mbenvinds.close();
                 mb_inds.close();
@@ -1061,41 +1068,71 @@ public class TrainingManager {
                 ratio.close();
                 pgLoss1.close();
                 pgLoss2.close();
+                pgLoss.close();
                 newvalue.close();
                 bReturnsMbInds.close();
                 bValueMbInds.close();
+                entropyLoss.close();
+                vLoss.close();
                 loss.close();
 
-                approxKlTensor.retainReference();
-                oldApproxKlTensor.retainReference();
-                vLossTensor.retainReference();
-                pgLossTensor.retainReference();
-                entropyLossTensor.retainReference();
+                learnerRowTotal += learnerRowCount;
 
                 batchScope.close();
             }
 
-            epochScope.close();
 
             /*
             if args.target_kl is not None and approx_kl > args.target_kl:
                 break
              */
 
-            Scalar approxKLScalar = approxKlTensor.item();
-            approxKl = approxKLScalar.toDouble();
-            logMap.put("approx_kl", approxKl);
-            approxKLScalar.close();
-            approxKlTensor.close();
+            if (learnerRowTotal == 0) {
+                epochScope.close();
+                throw new IllegalStateException("PPO epoch contains no learner rows");
+            }
+            Scalar totalKLScalar = approxKLTotal.item();
+            double avgApproxKl = totalKLScalar.toDouble() / learnerRowTotal;
+            logMap.put("approx_kl", avgApproxKl);
+            totalKLScalar.close();
 
-            if (args.targetKl != null && approxKl > args.targetKl) {
-                LOGGER.warn("Target KL ({}) exceeded ({}). Breaking from update epochs.", args.targetKl, approxKl);
+            if (!args.featureFlags.contains(ExperimentConfig.FeatureFlag.MINIMAL_LOGGING)) {
+                Scalar totalOldKLScalar = oldApproxKLTotal.item();
+                Scalar totalVLossScalar = vLossTotal.item();
+                Scalar totalPgLossScalar = pgLossTotal.item();
+                Scalar totalEntropyLossScalar = entropyLossTotal.item();
+                Scalar clipFracScalar = clipFracTotal.item();
+
+                double avgOldApproxKl = totalOldKLScalar.toDouble() / learnerRowTotal;
+                double avgVLoss = totalVLossScalar.toDouble() / learnerRowTotal;
+                double avgPgLoss = totalPgLossScalar.toDouble() / learnerRowTotal;
+                double avgEntropyLoss = totalEntropyLossScalar.toDouble() / learnerRowTotal;
+                double clipFrac = clipFracScalar.toDouble() / learnerRowTotal;
+
+                logMap.put("old_approx_kl", avgOldApproxKl);
+                logMap.put("value_loss", avgVLoss);
+                logMap.put("policy_loss", avgPgLoss);
+                logMap.put("entropy_loss", avgEntropyLoss);
+                logMap.put("clip_fraction", clipFrac);
+
+                totalOldKLScalar.close();
+                totalVLossScalar.close();
+                totalPgLossScalar.close();
+                totalEntropyLossScalar.close();
+                clipFracScalar.close();
+            }
+
+
+            epochScope.close();
+
+            if (args.targetKl != null && avgApproxKl > args.targetKl) {
+                LOGGER.warn("Target KL ({}) exceeded ({}). Breaking from update epochs.", args.targetKl, avgApproxKl);
                 break;
             }
 
         }
 
-        LOGGER.info("==================== Finished Epoch for Iteration:   {}, Pointers:   {} ====================", iteration - 1, Pointer.totalCount());
+        LOGGER.info("==================== Finished Epoch for Iteration:   {}, Pointers:   {} ====================", iteration, Pointer.totalCount());
 
         if (!args.featureFlags.contains(ExperimentConfig.FeatureFlag.MINIMAL_LOGGING)) {
 
@@ -1132,32 +1169,14 @@ public class TrainingManager {
             logMap.put("explained_variance", explainedVar);
 
             try (PointerScope scopeLogger = new PointerScope()) {
-                Scalar oldApproxKlScalar = oldApproxKlTensor.item();
-                logMap.put("old_approx_kl", oldApproxKlScalar.toDouble());
-                oldApproxKlScalar.close();
-                Scalar vLossScalar = vLossTensor.item();
-                logMap.put("value_loss", vLossScalar.toDouble());
-                vLossScalar.close();
-                Scalar pgLossScalar = pgLossTensor.item();
-                logMap.put("policy_loss", pgLossScalar.toDouble());
-                pgLossScalar.close();
-                Scalar entropyLossScalar = entropyLossTensor.item();
-                logMap.put("entropy_loss", entropyLossScalar.toDouble());
-                entropyLossScalar.close();
-                Scalar clipFracScalar = clipFracTensor.item();
-                double clipFracAccum = clipFracScalar.toDouble();
-                clipFracScalar.close();
-
                 OptimizerOptions options = optimizer.param_groups().get(0).options();
                 logMap.put("learning_rate", options.get_lr());
                 options.close();
 
-                double clipFrac = numClipFracs > 0 ? clipFracAccum / numClipFracs : 0;
                 double iterationTime = ((System.currentTimeMillis() - iterationStartTime) / 1000.0);
                 double sps = ((args.numSteps) / iterationTime);
                 double averageRewards = rewards.mean().item().toDouble();
                 double totalRewards = rewards.sum().item().toDouble();
-                logMap.put("clip_fraction", clipFrac);
                 logMap.put("iteration_time", iterationTime);
                 logMap.put("steps_per_second", sps);
                 logMap.put("average_rewards", averageRewards);
@@ -1176,6 +1195,7 @@ public class TrainingManager {
                 logMap.put("javacpp_pointer_count", Pointer.totalCount());
                 logMap.put("java_heap_used", heapUsed);
 
+                logMap.put("iteration", iteration + (args.startingCheckpoint == null ? 0 : args.startingCheckpoint));
                 trainingLogger.logStep(logMap);
                 // long gpuMemUsedNvidia,
                 // long gpuMemTotalNvidia,
@@ -1201,11 +1221,6 @@ public class TrainingManager {
             }
         }
 
-        if (oldApproxKlTensor != null) oldApproxKlTensor.close();
-        if (vLossTensor != null) vLossTensor.close();
-        if (pgLossTensor != null) pgLossTensor.close();
-        if (entropyLossTensor != null) entropyLossTensor.close();
-        clipFracTensor.close();
         nextValue.close();
         lastGAELam.close();
         returns.close();
@@ -1231,13 +1246,17 @@ public class TrainingManager {
             leakLogger.iterEnd(iteration);
         }
 
-        historicalOpponents.capture(model, iteration +
-            (args.startingCheckpoint == null ? 0 : args.startingCheckpoint - 1));
-        iteration++;
-        logMap.put("iteration", iteration);
+        int completedIteration = iteration + (args.startingCheckpoint == null ? 0 : args.startingCheckpoint);
+        try {
+            historicalOpponents.logResults(trainingLogger, completedIteration);
+        } catch (java.io.IOException e) {
+            LOGGER.error("Failed to log historical matches: {}", e.getMessage());
+        }
 
-        if (args.checkpointInterval > 0 && iteration % args.checkpointInterval == 0) {
-            model.saveCheckpoint(iteration);
+        if ((args.checkpointInterval > 0 && completedIteration % args.checkpointInterval == 0)
+            || (args.snapshotInterval > 0 && completedIteration % args.snapshotInterval == 0)) {
+            Path savePath = model.saveCheckpoint(completedIteration);
+            historicalOpponents.capture(savePath, completedIteration);
         }
 
         if (iteration % 500 == 0) {
@@ -1246,6 +1265,8 @@ public class TrainingManager {
             Pointer.deallocateReferences();
             torch_cuda.getAllocator().emptyCache();
         }
+
+        iteration++;
     }
 
 }

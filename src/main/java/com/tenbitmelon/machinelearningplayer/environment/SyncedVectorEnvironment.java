@@ -1,7 +1,7 @@
 package com.tenbitmelon.machinelearningplayer.environment;
 
 import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
+import com.tenbitmelon.machinelearningplayer.models.LoggedStatistics;
 import com.tenbitmelon.machinelearningplayer.models.MinecraftRL;
 import com.tenbitmelon.machinelearningplayer.models.VectorResetResult;
 import com.tenbitmelon.machinelearningplayer.models.VectorStepResult;
@@ -81,6 +81,7 @@ public class SyncedVectorEnvironment {
         boolean anyTruncated = false;
 
         LoggedStatistics stats = new LoggedStatistics();
+        StepResult.Outcome[] outcomes = new StepResult.Outcome[numEnvs];
 
         for (int i = 0; i < numEnvs; i += 2) {
 
@@ -89,6 +90,7 @@ public class SyncedVectorEnvironment {
             terminated[i] = stepResult.terminated();
             truncated[i] = stepResult.truncated();
             stats.add(stepResult.stats());
+            outcomes[i] = stepResult.outcome();
 
             StepResult oppositeStepResult = environments[i + 1].postTickStep();
             rewards[i + 1] = oppositeStepResult.reward();
@@ -149,7 +151,8 @@ public class SyncedVectorEnvironment {
             terminated,
             truncated,
             stats,
-            nextValuePreReset
+            nextValuePreReset,
+            outcomes
         );
     }
 

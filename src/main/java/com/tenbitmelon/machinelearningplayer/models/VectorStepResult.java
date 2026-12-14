@@ -1,7 +1,7 @@
 package com.tenbitmelon.machinelearningplayer.models;
 
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.LoggedStatistics;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
+import com.tenbitmelon.machinelearningplayer.environment.StepResult;
 import org.bytedeco.pytorch.Tensor;
 import org.bytedeco.pytorch.global.torch;
 
@@ -9,7 +9,7 @@ import javax.annotation.Nullable;
 
 public record VectorStepResult(Observation[] observations, float[] rewards, boolean[] terminated,
                                boolean[] truncated, LoggedStatistics stats,
-                               @Nullable Tensor nextValuePreReset) {
+                               @Nullable Tensor nextValuePreReset, StepResult.Outcome[] outcomes) {
 
     public static Tensor createObservationTensor(Observation[] observations) {
         float[] obsData = new float[observations.length * Observation.OBSERVATION_SPACE_SIZE];

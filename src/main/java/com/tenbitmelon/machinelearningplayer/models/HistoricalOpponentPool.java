@@ -1,43 +1,44 @@
 package com.tenbitmelon.machinelearningplayer.models;
 
 import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
+import com.tenbitmelon.machinelearningplayer.environment.StepResult;
 import org.bytedeco.javacpp.PointerScope;
 import org.bytedeco.pytorch.*;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.*;
 
 public final class HistoricalOpponentPool implements AutoCloseable {
+
     private final ExperimentConfig args;
     private final Device device;
-    private final Path directory;
     private final List<Path> archive = new ArrayList<>();
+    private final Map<Path, HistoricalMatchStats> snapshotOutcomes = new LinkedHashMap<>();
+    private final int[] opponentSnapshots;
     private final MinecraftRL[] opponents;
-
-    private final double probability;
-    private final Random random;
     private final int[] opponentSlots;
+    private final Random random;
 
     public HistoricalOpponentPool(ExperimentConfig args, Device device) {
-        this(args, device, Path.of("training", args.experimentId, "opponent_snapshots"));
+        this(args, device, Path.of("training", args.experimentId, "model_files"));
     }
 
     HistoricalOpponentPool(ExperimentConfig args, Device device, Path directory) {
         this.args = args;
         this.device = device;
-        this.directory = directory;
+        this.random = new Random();
 
         if (args.numEnvs <= 0 || args.numEnvs % 2 != 0 || !Double.isFinite(args.historicalOpponentProbability)
             || args.historicalOpponentProbability < 0 || args.historicalOpponentProbability > 1) {
             throw new IllegalArgumentException("Expected even positive numEnvs and a probability in [0, 1]");
         }
 
-        this.probability = args.historicalOpponentProbability;
-        this.random = new Random();
+        opponentSnapshots = new int[args.numEnvs / 2];
         opponentSlots = new int[args.numEnvs / 2];
+        Arrays.fill(opponentSnapshots, -1);
         Arrays.fill(opponentSlots, -1);
 
         opponents = new MinecraftRL[args.numEnvs / 2];
@@ -65,33 +66,20 @@ public final class HistoricalOpponentPool implements AutoCloseable {
         return Long.parseLong(name.substring(0, name.length() - 3));
     }
 
-    public void capture(MinecraftRL learner, int completedIteration) {
-        if (args.historicalOpponentProbability == 0 || completedIteration % args.snapshotInterval != 0) return;
+    public void capture(Path target, int iteration) {
+        if (args.historicalOpponentProbability == 0 || args.snapshotInterval <= 0
+            || iteration % args.snapshotInterval != 0 || archive.contains(target)) return;
 
-        Path target = directory.resolve(completedIteration + ".pt");
-        Path temporary = directory.resolve(completedIteration + ".pt.tmp");
-
-        try {
-            Files.createDirectories(directory);
-
-            try (OutputArchive output = new OutputArchive()) {
-                learner.save(output);
-                output.save_to(temporary.toString());
-            }
-
-            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
-            archive.add(target);
-        } catch (IOException e) {
-            throw new IllegalStateException("Cannot save opponent snapshot " + target, e);
-        }
+        archive.add(target);
     }
 
     public void resetPair(int pair) {
-        int index = resetMatches(pair, archive.size());
+        int index = resetMatches(pair);
         if (index < 0) return;
 
         try (InputArchive input = new InputArchive()) {
             input.load_from(archive.get(index).toString());
+            opponentSnapshots[pair] = index;
             opponents[pair].load(input);
         }
 
@@ -107,13 +95,14 @@ public final class HistoricalOpponentPool implements AutoCloseable {
         }
     }
 
-    public int resetMatches(int pair, int archiveSize) {
+    public int resetMatches(int pair) {
         opponentSlots[pair] = -1;
-        if (archiveSize == 0 || random.nextDouble() >= probability) return -1;
+        opponentSnapshots[pair] = -1;
+        if (archive.isEmpty() || random.nextDouble() >= args.historicalOpponentProbability) return -1;
 
         opponentSlots[pair] = 2 * pair + random.nextInt(2);
 
-        return random.nextInt(archiveSize);
+        return random.nextInt(archive.size());
     }
 
     public int[] learnerMask() {
@@ -122,6 +111,21 @@ public final class HistoricalOpponentPool implements AutoCloseable {
         for (int slot : opponentSlots) if (slot >= 0) mask[slot] = 0;
 
         return mask;
+    }
+
+    public void applyResult(int pair, @Nullable StepResult.Outcome outcome) {
+        if (opponentSlots[pair] != -1) {
+            snapshotOutcomes.computeIfAbsent(archive.get(opponentSnapshots[pair]),
+                ignored -> new HistoricalMatchStats()).record(outcome, opponentSlots[pair] == pair * 2);
+        }
+
+        resetPair(pair);
+    }
+
+    public void logResults(TrainingLogger logger, int learnerIteration) throws IOException {
+        for (Map.Entry<Path, HistoricalMatchStats> entry : snapshotOutcomes.entrySet()) {
+            logger.logHistoricalMatches(learnerIteration, snapshotIteration(entry.getKey()), entry.getValue());
+        }
     }
 
     public void apply(Tensor observations, MinecraftRL.LSTMState previousState, Tensor done, MinecraftRL.ActionAndValue result) {

@@ -4,11 +4,14 @@ import com.tenbitmelon.machinelearningplayer.util.InteractionBuilder;
 import com.tenbitmelon.machinelearningplayer.util.Utils;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.format.ShadowColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.apache.commons.lang3.tuple.MutableTriple;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Interaction;
+import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.jetbrains.annotations.NotNull;
 import org.joml.Vector3d;
@@ -22,9 +25,11 @@ import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
 
 public abstract class Control {
     public static final float DISPLAY_PIXEL_WIDTH = (1f / 40f);
+    public static final ShadowColor HOVERED_SHADOW = ShadowColor.shadowColor(0, 0, 0, 255);
     private final HashMap<UUID, ClickEvent> interactionEntityToClickEvent = new HashMap<>();
     private final HashMap<UUID, Interaction> uuidToInteraction = new HashMap<>();
     public Component label;
+    protected boolean hovered = false;
 
     public Control(Component label) {
         this.label = label;
@@ -150,6 +155,18 @@ public abstract class Control {
                     Bukkit.dispatchCommand(event.getPlayer(), clickEvent.value().substring(1));
                     return true;
                 }
+            }
+        }
+        return false;
+    }
+
+    public boolean onLookAt(Entity targetEntity, Player player) {
+        hovered = false;
+        if (targetEntity instanceof Interaction interaction) {
+            UUID interactionId = interaction.getUniqueId();
+            if (interactionEntityToClickEvent.containsKey(interactionId)) {
+                hovered = true;
+                return true;
             }
         }
         return false;

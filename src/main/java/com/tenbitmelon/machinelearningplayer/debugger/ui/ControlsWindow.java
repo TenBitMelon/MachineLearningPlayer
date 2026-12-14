@@ -9,6 +9,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import org.bukkit.Location;
 import org.bukkit.entity.Display;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
 import org.bukkit.entity.TextDisplay;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.util.Transformation;
@@ -127,14 +129,25 @@ public class ControlsWindow extends UIElement {
         if (super.onInteract(event)) return true;
 
         boolean handled = false;
-        Iterator<Control> iterator = controls.iterator();
-        while (iterator.hasNext()) {
-            Control control = iterator.next();
+        for (Control control : controls) {
             handled |= control.onInteract(event);
         }
-        if (handled) {
-            dirty = true; // Mark the window as dirty to update the display
+        if (handled) dirty = true;
+
+        return handled;
+    }
+
+    @Override
+    public boolean onLookAt(Entity targetEntity, Player player) {
+        if (blockUpdate()) return false;
+        if (super.onLookAt(targetEntity, player)) return true;
+
+        boolean handled = false;
+        for (Control control : controls) {
+            handled |= control.onLookAt(targetEntity, player);
         }
+        if (handled) dirty = true;
+
         return handled;
     }
 

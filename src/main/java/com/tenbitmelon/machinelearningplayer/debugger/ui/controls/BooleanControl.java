@@ -24,6 +24,6 @@ public class BooleanControl extends Control {
                 boolean currentValue = getter.get();
                 setter.accept(!currentValue);
                 // System.out.println("BooleanControl clicked, new value: " + !currentValue);
-            }));
+            })).shadowColor(hovered ? HOVERED_SHADOW : null);
     }
 }

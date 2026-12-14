@@ -42,6 +42,6 @@ public class CounterControl extends Control {
                 })))).append(Component.text("↠").clickEvent(ClickEvent.callback((audience -> {
                 int currentValue = getter.get();
                 setter.accept(currentValue + 10);
-            }))));
+            })))).shadowColor(hovered ? HOVERED_SHADOW : null);
     }
 }
