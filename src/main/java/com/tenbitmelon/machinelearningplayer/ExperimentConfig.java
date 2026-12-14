@@ -272,5 +272,6 @@ public class ExperimentConfig {
         LEAK_PROBE,
         ALLOCATOR_SNAPSHOT,
         MINIMAL_LOGGING,
+        BATCHED_LSTM
     }
 }

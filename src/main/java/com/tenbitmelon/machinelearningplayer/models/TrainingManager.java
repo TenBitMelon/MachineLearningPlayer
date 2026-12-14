@@ -187,6 +187,7 @@ public class TrainingManager {
         Debugger.mainDebugWindow.addControl(new BooleanControl(Component.text("Sprint"), () -> sprint, (value) -> sprint = value));
         Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Iteration"), () -> iteration));
         Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Step"), () -> step));
+        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("TPS"), () -> String.format("%.2f", Bukkit.getServer().getTPS()[0])));
         Debugger.mainDebugWindow.addText("");
         Debugger.mainDebugWindow.addText("Arguments:");
         // args
@@ -375,12 +376,10 @@ public class TrainingManager {
             e.printStackTrace();
             runTraining = false;
             if (!quitOnFinish) {
-                LOGGER.error("Training has been paused at iteration {}, step {}. Use /ml run to resume, "
-                    + "or restart the server.", iteration, step);
+                LOGGER.error("Training has been paused at iteration {}, step {}. Use /ml run to resume, or restart the server.", iteration, step);
                 return;
             }
-            LOGGER.error("Training aborted at iteration {}, step {} ({}: {}). This was a headless run, "
-                    + "so the server is shutting down rather than idling with training halted.",
+            LOGGER.error("Training aborted at iteration {}, step {} ({}: {}). This was a headless run, so the server is shutting.",
                 iteration, step, e.getClass().getSimpleName(), e.getMessage(), e);
             shutdown();
             Bukkit.getServer().shutdown();
@@ -541,17 +540,15 @@ public class TrainingManager {
         next_obs, next_done = torch.Tensor(next_obs).to(device), torch.Tensor(next_done).to(device)
          */
         VectorStepResult stepResult = environment.postTickStep(model, nextLstmState, device);
-        // The environment has reset finished duels. Assign their next opponents explicitly
-        // before collecting another action, using the episode boundaries in the step result.
         for (int i = 0; i < args.numEnvs; i += 2) {
             if (stepResult.terminated()[i] || stepResult.truncated()[i]) {
                 historicalOpponents.resetPair(i / 2);
             }
         }
 
-        Tensor rawObs = stepResult.observationsTensor();
-        nextObs.copy_(rawObs.to(device, torch.ScalarType.Float));
-        rawObs.close();
+        try (Tensor rawObs = stepResult.observationsTensor()) {
+            nextObs.copy_(rawObs);
+        }
 
         TensorOptions tensorOptions = new TensorOptions().device(new DeviceOptional(device)).dtype(new ScalarTypeOptional(torch.ScalarType.Float));
 

@@ -23,6 +23,7 @@ public class MinecraftRL extends Module {
 
     private static final ScalarOptional SCALAR_n5 = new ScalarOptional(new Scalar(-5.0f));
     private static final ScalarOptional SCALAR_2 = new ScalarOptional(new Scalar(2.0f));
+    private static final Scalar SCALAR_0 = new Scalar(0);
     final ExperimentConfig args;
     final SequentialImpl network;
     final LSTMImpl lstm;
@@ -318,8 +319,6 @@ public class MinecraftRL extends Module {
         hidden = hidden.reshape(-1, batchSize, this.lstm.options().input_size().get()); // (batchSize, 64) -> (1, batchSize, input_size)
         done = done.reshape(-1, batchSize); // (batchSize,) -> (1, batchSize)
 
-        long seqLen = hidden.size(0); // seqLen = B
-
         TensorVector newHidden = new TensorVector();
 
         Tensor hiddenState = startingHiddenState.clone();
@@ -329,9 +328,6 @@ public class MinecraftRL extends Module {
 
         Tensor ones = torch.ones_like(done, new TensorOptions(device), null); // size (B, batchSize)
         Tensor oneSubDone = ones.sub_(done); // size (B, batchSize)
-
-        TensorVector hiddenList = torch.unbind(hidden, 0);
-        TensorVector oneSubDoneList = torch.unbind(oneSubDone, 0);
 
         /*
         for h, d in zip(hidden, done):
@@ -345,29 +341,53 @@ public class MinecraftRL extends Module {
             new_hidden += [h]
          */
 
-        for (int i = 0; i < seqLen; i++) {
-            Tensor hiddenSingle = hiddenList.get(i);
-            Tensor hiddenBatch = hiddenSingle.unsqueeze(0); // (batchSize, input_size) -> (1, batchSize, input_size)
-            Tensor dones = oneSubDoneList.get(i);
-            Tensor doneView = dones.view(1, -1, 1); // (batchSize,) -> (1, batchSize, 1)
+        Tensor doneAny = done.any(1);
+        TensorVector doneWhere = torch.where(doneAny);
+        Tensor doneIndices = doneWhere.get(0);
+        Tensor gt = doneIndices.gt(SCALAR_0);
+        Tensor maskedSelect = doneIndices.masked_select(gt);
+        Tensor splitIndices = maskedSelect.cpu();
+        doneAny.close();
+        doneWhere.close();
+        doneIndices.close();
+        gt.close();
+        maskedSelect.close();
+
+        TensorVector hiddenSegments = torch.tensor_split(hidden, splitIndices, 0);
+        TensorVector oneSubDoneSegments = torch.tensor_split(oneSubDone, splitIndices, 0);
+        splitIndices.close();
+
+        for (int i = 0; i < hiddenSegments.size(); i++) {
+            Tensor hiddenSingle = hiddenSegments.get(i); // [1, batchSize, input_size]
+            Tensor doneSingle = oneSubDoneSegments.get(i); // [1, batchSize]
+
+            Tensor segmentStartDone = doneSingle.get(0); // [8]
+            Tensor doneView = segmentStartDone.view(1, batchSize, 1); // (batchSize) -> (1, batchSize, 1)
 
             T_TensorTensor_T inputState = new T_TensorTensor_T(
                 doneView.mul(hiddenState),
                 doneView.mul(cellState)
             );
 
-            hiddenState.close();
-            cellState.close();
-
-            T_TensorT_TensorTensor_T_T newLSTMState = this.lstm.forward(hiddenBatch, inputState);
+            T_TensorT_TensorTensor_T_T newLSTMState = this.lstm.forward(hiddenSingle, inputState);
+            hiddenSingle.close();
+            doneSingle.close();
+            segmentStartDone.close();
+            doneView.close();
             inputState.close();
 
             newHidden.push_back(newLSTMState.get0());
 
             T_TensorTensor_T outState = newLSTMState.get1();
+            hiddenState.close();
+            cellState.close();
             hiddenState = outState.get0();
             cellState = outState.get1();
         }
+
+        hiddenSegments.close();
+        oneSubDoneSegments.close();
+        
 
         /*
         new_hidden = torch.flatten(torch.cat(new_hidden), 0, 1)
