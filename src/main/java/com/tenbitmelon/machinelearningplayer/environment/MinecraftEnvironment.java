@@ -425,7 +425,7 @@ public class MinecraftEnvironment {
             agent.actionPack.start(EntityPlayerActionPack.ActionType.JUMP, EntityPlayerActionPack.Action.once());
         }
 
-        Vec2 rotation = action.lookChange().scale(15.0f); // Scale to a reasonable rotation speed
+        Vec2 rotation = action.lookChange().scale(Action.ROTATION_DEGREES_PER_UNIT);
         agent.actionPack.turn(rotation); // Yaw, Pitch
 
         int moveForward = action.forwardMoveKey();

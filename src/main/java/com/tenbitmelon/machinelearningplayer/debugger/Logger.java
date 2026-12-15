@@ -10,8 +10,8 @@ public class Logger {
     public final HashMap<Level, Boolean> enabledLevels = new HashMap<>();
 
     public Logger() {
-        enabledLevels.put(Level.TRACE, true);
-        enabledLevels.put(Level.DEBUG, true);
+        enabledLevels.put(Level.TRACE, false);
+        enabledLevels.put(Level.DEBUG, false);
         enabledLevels.put(Level.INFO, true);
         enabledLevels.put(Level.WARN, true);
         enabledLevels.put(Level.ERROR, true);

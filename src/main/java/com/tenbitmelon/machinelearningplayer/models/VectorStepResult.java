@@ -26,7 +26,7 @@ public record VectorStepResult(Observation[] observations, ServerObservation[] s
     }
 
     public static Tensor createServerObservationTensor(ServerObservation[] serverObservations) {
-        float[] obsData = new float[serverObservations.length * Observation.OBSERVATION_SPACE_SIZE];
+        float[] obsData = new float[serverObservations.length * ServerObservation.SERVER_OBSERVATION_SPACE_SIZE];
         for (int i = 0; i < serverObservations.length; i++) {
             System.arraycopy(serverObservations[i].data(), 0, obsData, i * ServerObservation.SERVER_OBSERVATION_SPACE_SIZE, ServerObservation.SERVER_OBSERVATION_SPACE_SIZE);
         }

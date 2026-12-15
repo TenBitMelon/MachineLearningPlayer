@@ -18,14 +18,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER;
-import static com.tenbitmelon.machinelearningplayer.environment.Action.OFFSET_LOOK_CHANGE;
-import static com.tenbitmelon.machinelearningplayer.environment.Action.SIZE_LOOK_CHANGE;
+import static com.tenbitmelon.machinelearningplayer.environment.Action.*;
 
 public class MinecraftRL extends Module {
 
     private static final ScalarOptional SCALAR_n5 = new ScalarOptional(new Scalar(-5.0f));
     private static final ScalarOptional SCALAR_2 = new ScalarOptional(new Scalar(2.0f));
     private static final Scalar SCALAR_0 = new Scalar(0);
+    private static final int SO_HIDDEN_SIZE = 32;
     final ExperimentConfig args;
     final SequentialImpl network;
     final SequentialImpl soNetwork;
@@ -125,7 +125,7 @@ public class MinecraftRL extends Module {
 
         LinearImpl soLinear1 = createLinearLayer(serverObservationSize, 64, device, initializeWeights);
         TanhImpl soTanh1 = new TanhImpl();
-        LinearImpl soLinear2 = createLinearLayer(64, 32, device, initializeWeights);
+        LinearImpl soLinear2 = createLinearLayer(64, SO_HIDDEN_SIZE, device, initializeWeights);
         TanhImpl soTanh2 = new TanhImpl();
 
         SequentialImpl soNetwork = new SequentialImpl();
@@ -183,11 +183,10 @@ public class MinecraftRL extends Module {
         self.rot_logstd = nn.Parameter(torch.ones(1) * -1.0)
         */
 
-        this.actor3CategorySize =
-            3 + // Forward Move Keys
-                3 + // Strafing Move Keys
-                3 + // Sprint & Sneak Keys | no sprint/sneak, sprint, sneak
-                3; // Attack & Use Item | no attack/use, attack, use
+        this.actor3CategorySize = 3 + // Forward Move Keys
+            3 + // Strafing Move Keys
+            3 + // Sprint & Sneak Keys | no sprint/sneak, sprint, sneak
+            3; // Attack & Use Item | no attack/use, attack, use
         this.actor2CategorySize = 2 + // Jump Key | no jump, jump
             2; // Slot | slot 0, slot 1
         this.actorCategoricalSize = this.actor3CategorySize + this.actor2CategorySize;
@@ -208,7 +207,7 @@ public class MinecraftRL extends Module {
         self.critic = layer_init(nn.Linear(64, 1), std=1)
         */
 
-        LinearImpl criticLinear = createLinearLayer(lstmSize, 1, 1.0f, device, initializeWeights);
+        LinearImpl criticLinear = createLinearLayer(lstmSize + SO_HIDDEN_SIZE, 1, 1.0f, device, initializeWeights);
         register_module("critic", criticLinear);
         this.critic = criticLinear;
 
@@ -444,7 +443,8 @@ public class MinecraftRL extends Module {
          */
 
 
-        Tensor soHiddenTensor = serverObservationTensor == null ? null : this.soNetwork.forward(serverObservationTensor); // size (B, 64)
+        Tensor soHiddenTensor = serverObservationTensor == null ? null : this.soNetwork.forward(serverObservationTensor); // size (B, SO_HIDDEN_SIZE)
+        if (soHiddenTensor != null) soHiddenTensor.retainReference();
 
         scope.close();
 
@@ -469,10 +469,8 @@ public class MinecraftRL extends Module {
          */
 
         States states = this.getStates(observation, serverObservation, lstmState, done);
-        Tensor hidden = states.newHiddenTensor;
-        Tensor soHidden = states.soHiddenTensor;
 
-        TensorVector combinedHidden = new TensorVector(hidden, soHidden);
+        TensorVector combinedHidden = new TensorVector(states.newHiddenTensor, states.soHiddenTensor);
         Tensor criticInput = torch.cat(combinedHidden, -1);
 
         /*
@@ -630,7 +628,13 @@ public class MinecraftRL extends Module {
         )
          */
 
-        Tensor value = this.critic.forward(hidden);
+        TensorVector combinedHidden = new TensorVector(states.newHiddenTensor, states.soHiddenTensor);
+        Tensor criticInput = torch.cat(combinedHidden, -1);
+
+        Tensor value = this.critic.forward(criticInput);
+
+        criticInput.close();
+        combinedHidden.close();
 
         categoricalActionsProbs.close();
         continuousDist.close();
@@ -646,6 +650,7 @@ public class MinecraftRL extends Module {
 
         // states.close();
         states.newHiddenTensor.close();
+        states.soHiddenTensor.close();
         hidden.close();
 
         return new ActionAndValue(
@@ -790,16 +795,17 @@ public class MinecraftRL extends Module {
     }
 
     /**
-     * Holds the new hidden tensor and the LSTM state after processing an observation.
+     * Holds the new hidden tensor, the privileged server-observation features, and the LSTM state.
      *
      * @param newHiddenTensor Shape (numEnvs, batchSize, hiddenSize)
+     * @param soHiddenTensor  Shape (numEnvs, SO_HIDDEN_SIZE), or null when no server observation was provided.
      * @param lstmState       The LSTM state after processing the observation.
      */
     public record States(Tensor newHiddenTensor, Tensor soHiddenTensor, LSTMState lstmState) implements AutoCloseable {
         @Override
         public void close() {
             newHiddenTensor.close();
-            soHiddenTensor.close();
+            if (soHiddenTensor != null) soHiddenTensor.close();
             lstmState.close();
         }
     }

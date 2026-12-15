@@ -4,6 +4,8 @@ import net.minecraft.world.phys.Vec2;
 
 public class Action {
 
+    public static final float ROTATION_DEGREES_PER_UNIT = 15.0f;
+
     public static final int SIZE_FORWARD_MOVE_KEY = 1;
     public static final int SIZE_STRAFE_MOVE_KEY = 1;
     public static final int SIZE_SPRINTING_SNEAKING = 1;
