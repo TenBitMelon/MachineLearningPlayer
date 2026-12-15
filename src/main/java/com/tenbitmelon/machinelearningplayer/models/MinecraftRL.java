@@ -18,12 +18,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER;
-import static com.tenbitmelon.machinelearningplayer.environment.Action.*;
+import static com.tenbitmelon.machinelearningplayer.environment.Action.OFFSET_LOOK_CHANGE;
+import static com.tenbitmelon.machinelearningplayer.environment.Action.ROTATION_DEGREES_PER_UNIT;
+import static com.tenbitmelon.machinelearningplayer.environment.Action.SIZE_LOOK_CHANGE;
 
 public class MinecraftRL extends Module {
 
     private static final ScalarOptional SCALAR_n5 = new ScalarOptional(new Scalar(-5.0f));
     private static final ScalarOptional SCALAR_2 = new ScalarOptional(new Scalar(2.0f));
+    private static final ScalarOptional ROTATION_LOG_STD_MIN = new ScalarOptional(new Scalar(Math.log(0.5 / ROTATION_DEGREES_PER_UNIT)));
+    private static final ScalarOptional ROTATION_LOG_STD_MAX = new ScalarOptional(new Scalar(Math.log(15.0 / ROTATION_DEGREES_PER_UNIT)));
     private static final Scalar SCALAR_0 = new Scalar(0);
     private static final int SO_HIDDEN_SIZE = 32;
     final ExperimentConfig args;
@@ -37,6 +41,8 @@ public class MinecraftRL extends Module {
     final int actor2CategorySize;
     final LinearImpl actorContinuousMeans;
     final Tensor actorContinuousLogSTD;
+    @Nullable
+    final Tensor rotationLogStdWeight;
     final LinearImpl critic;
     final Device device;
 
@@ -202,6 +208,13 @@ public class MinecraftRL extends Module {
         Tensor continuousLogSTD = torch.ones(new long[]{2}, new TensorOptions(torch.ScalarType.Float)).mul(new Scalar(-1.0f));
         register_parameter("actor_continuous_logstd", continuousLogSTD);
         this.actorContinuousLogSTD = continuousLogSTD;
+
+        if (args.featureFlags.contains(ExperimentConfig.FeatureFlag.STATE_DEPENDENT_ROTATION_STD)) {
+            this.rotationLogStdWeight = torch.zeros(new long[]{SIZE_LOOK_CHANGE, lstmSize}, continuousLogSTD.options());
+            register_parameter("actor_continuous_logstd_weight", rotationLogStdWeight);
+        } else {
+            this.rotationLogStdWeight = null;
+        }
 
         /*
         self.critic = layer_init(nn.Linear(64, 1), std=1)
@@ -491,6 +504,11 @@ public class MinecraftRL extends Module {
 
     public ActionAndValue getActionAndValue(Tensor observation, @Nullable Tensor serverObservation, LSTMState lstmState, Tensor done,
                                             @Nullable Tensor action) {
+        return getActionAndValue(observation, serverObservation, lstmState, done, action, null, null);
+    }
+
+    ActionAndValue getActionAndValue(Tensor observation, @Nullable Tensor serverObservation, LSTMState lstmState, Tensor done,
+                                     @Nullable Tensor action, @Nullable Tensor rotationStdOut, @Nullable Tensor entropyOut) {
         /*
         hidden, lstm_state = self.get_states(x, lstm_state, done)
          */
@@ -533,7 +551,17 @@ public class MinecraftRL extends Module {
          */
 
         Tensor continuousMeans = this.actorContinuousMeans.forward(hidden); // (batchSize, 2)
-        Tensor continuousStds = torch.exp(torch.clamp(this.actorContinuousLogSTD, SCALAR_n5, SCALAR_2)); // (2,)
+        Tensor continuousStds;  // (2,)
+        if (rotationLogStdWeight == null) {
+            continuousStds = torch.exp(torch.clamp(actorContinuousLogSTD, SCALAR_n5, SCALAR_2));
+        } else {
+            try (Tensor logits = torch.linear(hidden, rotationLogStdWeight, actorContinuousLogSTD);
+                 Tensor bounded = torch.clamp(logits, ROTATION_LOG_STD_MIN, ROTATION_LOG_STD_MAX)) {
+                continuousStds = torch.exp(bounded);
+            }
+        }
+        if (rotationStdOut != null) rotationStdOut.copy_(continuousStds);
+
         Normal continuousDist = new Normal(continuousMeans, continuousStds);
 
 
@@ -607,15 +635,19 @@ public class MinecraftRL extends Module {
         Tensor categoricalActionEntropy = categoricalActionsProbs.entropy();
         Tensor continuousActionEntropy = continuousDist.entropy();
 
-        Tensor categoricalEntorpySum = categoricalActionEntropy.sum(-1);
+        if (entropyOut != null) {
+            entropyOut.narrow(-1, 0, OFFSET_LOOK_CHANGE).copy_(categoricalActionEntropy);
+            entropyOut.narrow(-1, OFFSET_LOOK_CHANGE, SIZE_LOOK_CHANGE).copy_(continuousActionEntropy);
+        }
+        Tensor categoricalEntropySum = categoricalActionEntropy.sum(-1);
         Tensor continuousEntropySum = continuousActionEntropy.sum(-1);
 
-        Tensor totalEntropy = categoricalEntorpySum
+        Tensor totalEntropy = categoricalEntropySum
             .add(continuousEntropySum);
 
         categoricalActionEntropy.close();
         continuousActionEntropy.close();
-        categoricalEntorpySum.close();
+        categoricalEntropySum.close();
         continuousEntropySum.close();
 
         /*

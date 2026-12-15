@@ -273,6 +273,7 @@ public class ExperimentConfig {
 
     public enum FeatureFlag {
         LAYER_NORM,
+        STATE_DEPENDENT_ROTATION_STD,
         LEAK_PROBE,
         ALLOCATOR_SNAPSHOT,
         MINIMAL_LOGGING,

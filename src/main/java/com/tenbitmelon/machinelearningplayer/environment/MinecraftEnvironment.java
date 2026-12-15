@@ -355,7 +355,7 @@ public class MinecraftEnvironment {
 
             yawDeviation = Curriculum.interpolate(TrainingManager.iteration, 0, 1000, 20.0, 180.0);
 
-            double newTerrainScale = Curriculum.interpolate((double) TrainingManager.iteration / 30, 0, 10, 0f, 1f);
+            double newTerrainScale = Curriculum.interpolate((double) (TrainingManager.iteration / 30), 0, 10, 0f, 1f);
             if (newTerrainScale != terrainScale) {
                 terrainScale = newTerrainScale;
 

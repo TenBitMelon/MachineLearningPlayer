@@ -110,6 +110,10 @@ public class TrainingManager {
     private static Tensor advantages;
     /** Shape: [numSteps, numEnvs] */
     private static Tensor learnerMasks;
+    /** Shape: [numSteps, numEnvs, Action.ACTION_SPACE_SIZE] */
+    private static Tensor rotationStds;
+    /** Shape: [numSteps, numEnvs, Action.SIZE_LOOK_CHANGE] */
+    private static Tensor actionEntropies;
     private static boolean runningInnerLoop = false;
     private static boolean needsPostTickStep = false;
     private static int numTerminations = 0;
@@ -124,6 +128,8 @@ public class TrainingManager {
     private static Tensor[] logprobViews;
     private static Tensor[] learnerMaskViews;
     private static Tensor[] valueViews;
+    private static Tensor[] rotationStdViews;
+    private static Tensor[] actionEntropyViews;
 
     public static void setup() {
         // TODO: torch.cuda.amp.autocast for mixed precision training
@@ -174,6 +180,13 @@ public class TrainingManager {
         logprobViews = createStepViews(logprobs);
         learnerMaskViews = createStepViews(learnerMasks);
         valueViews = createStepViews(values);
+
+        if (!args.featureFlags.contains(ExperimentConfig.FeatureFlag.MINIMAL_LOGGING)) {
+            rotationStds = torch.zeros(new long[]{args.numSteps, args.numEnvs, Action.SIZE_LOOK_CHANGE}, deviceTensorOptions);
+            actionEntropies = torch.zeros(new long[]{args.numSteps, args.numEnvs, Action.ACTION_SPACE_SIZE}, deviceTensorOptions);
+            rotationStdViews = createStepViews(rotationStds);
+            actionEntropyViews = createStepViews(actionEntropies);
+        }
 
         nextTermination = torch.zeros(new long[]{args.numEnvs}, deviceTensorOptions);
         nextTruncation = torch.zeros(new long[]{args.numEnvs}, deviceTensorOptions);
@@ -256,6 +269,14 @@ public class TrainingManager {
         if (learnerMasks != null) {
             learnerMasks.close();
             learnerMasks = null;
+        }
+        if (rotationStds != null) {
+            rotationStds.close();
+            rotationStds = null;
+        }
+        if (actionEntropies != null) {
+            actionEntropies.close();
+            actionEntropies = null;
         }
         if (leakLogger != null)
             leakLogger.close();
@@ -506,7 +527,9 @@ public class TrainingManager {
 
         // with torch.no_grad():
         NoGradGuard noGrad = new NoGradGuard();
-        MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextServerObs, nextLstmState, nextDone);
+        Tensor rotationStdStep = rotationStdViews == null ? null : rotationStdViews[step];
+        Tensor actionEntropyStep = actionEntropyViews == null ? null : actionEntropyViews[step];
+        MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextServerObs, nextLstmState, nextDone, null, rotationStdStep, actionEntropyStep);
         historicalOpponents.apply(nextObs, nextServerObs, nextLstmState, nextDone, actionResult);
         int[] learnerMask = historicalOpponents.learnerMask();
         try (Tensor mask = torch.tensor(learnerMask)) {
@@ -1172,6 +1195,33 @@ public class TrainingManager {
              */
 
             Tensor learnerIndices = bLearnerMasks.nonzero().reshape(-1);
+
+
+            Tensor rows = rotationStds.reshape(-1, Action.SIZE_LOOK_CHANGE).index_select(0, learnerIndices).cpu();
+            Tensor quantiles = torch.quantile(rows, torch.tensor(0.05f, 0.5f, 0.95f),
+                new LongOptional(0), false, "linear").mul(new Scalar(Action.ROTATION_DEGREES_PER_UNIT));
+            for (int axis = 0; axis < 2; axis++) {
+                String prefix = axis == 0 ? "yaw_std_deg_" : "pitch_std_deg_";
+                logMap.put(prefix + "p05", quantiles.get(0).get(axis).item().toDouble());
+                logMap.put(prefix + "p50", quantiles.get(1).get(axis).item().toDouble());
+                logMap.put(prefix + "p95", quantiles.get(2).get(axis).item().toDouble());
+            }
+
+            Tensor means = actionEntropies.reshape(-1, Action.ACTION_SPACE_SIZE)
+                .index_select(0, learnerIndices).mean(0).cpu();
+            String[] columns = {
+                "entropy_forward", "entropy_strafe", "entropy_sprint_sneak", "entropy_attack_use",
+                "entropy_jump", "entropy_slot", "entropy_yaw", "entropy_pitch"
+            };
+            for (int i = 0; i < columns.length; i++) {
+                double entropy = means.get(i).item().toDouble();
+                logMap.put(columns[i], entropy);
+                if (i < Action.OFFSET_LOOK_CHANGE) {
+                    int choices = i < Action.OFFSET_JUMPING ? 3 : 2;
+                    logMap.put(columns[i] + "_normalized", entropy / Math.log(choices));
+                }
+            }
+
             Tensor yPred = bValues.index_select(0, learnerIndices).cpu();
             Tensor yTrue = bReturns.index_select(0, learnerIndices).cpu();
             double varY = yTrue.var().item().toDouble();
