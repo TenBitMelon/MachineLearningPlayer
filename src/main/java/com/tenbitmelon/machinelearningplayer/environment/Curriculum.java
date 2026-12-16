@@ -1,8 +1,9 @@
 package com.tenbitmelon.machinelearningplayer.environment;
 
+import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
+
 public class Curriculum {
     public static final double USAGE_SMOOTHING = 0.1;
-    public static final float MAX_HOLDING_BONUS = 0.001f;
     private long bowSteps;
     private long swordSteps;
     private double bowUsage = 0.5;
@@ -16,6 +17,10 @@ public class Curriculum {
             throw new IllegalArgumentException("Curriculum end must be after start");
         }
         return interpolate((t - start) / (end - start), min, max);
+    }
+
+    public static float proximityFade(int iteration) {
+        return (float) Curriculum.interpolate(iteration, 0, 600, 1.0, 0.0);
     }
 
     public void recordSlot(int slot) {
@@ -39,6 +44,6 @@ public class Curriculum {
     public float holdingBonus(int slot) {
         double imbalance = slot == 1 ? 1.0 - 2.0 * bowUsage
             : slot == 0 ? 2.0 * bowUsage - 1.0 : 0.0;
-        return MAX_HOLDING_BONUS * (float) Math.clamp(imbalance, 0.0, 1.0);
+        return (float) Math.clamp(imbalance, 0.0, 1.0);
     }
 }

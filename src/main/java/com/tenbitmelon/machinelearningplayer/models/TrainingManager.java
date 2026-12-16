@@ -458,8 +458,9 @@ public class TrainingManager {
         leakLogger.iterStart(iteration);
         curriculum.update();
         logMap.put("curriculum_bow_usage", curriculum.bowUsage());
-        logMap.put("curriculum_bow_bonus", (double) curriculum.holdingBonus(1));
-        logMap.put("curriculum_sword_bonus", (double) curriculum.holdingBonus(0));
+        logMap.put("curriculum_bow_bonus", (double) curriculum.holdingBonus(1) * args.rewards.slotCurriculum());
+        logMap.put("curriculum_sword_bonus", (double) curriculum.holdingBonus(0) * args.rewards.slotCurriculum());
+        logMap.put("curriculum_distance_factor", (double) Curriculum.proximityFade(iteration));
 
         // Reset iteration stats
         numTerminations = 0;

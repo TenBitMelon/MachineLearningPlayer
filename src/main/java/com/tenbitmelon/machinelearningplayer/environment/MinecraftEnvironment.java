@@ -512,8 +512,9 @@ public class MinecraftEnvironment {
             reward += rewards.arrowFired;
         }
 
-        reward += rewards.proximity * distanceTo;
-        reward += rewards.delta_distance * deltaDistance;
+        float proximityCurriculumFade = Curriculum.proximityFade(TrainingManager.iteration);
+        reward += rewards.proximity * distanceTo * proximityCurriculumFade;
+        reward += rewards.deltaDistance * deltaDistance * proximityCurriculumFade;
 
         // Reward blocking damage with the shield
         reward += rewards.damageBlocked * myDamageBlocked;
@@ -599,8 +600,10 @@ public class MinecraftEnvironment {
         float win,
         float draw,
         float proximity,
-        float delta_distance
+        float deltaDistance,
+        float slotCurriculum
     ) {
+
         public RewardValues() {
             this(
                 -0.08f,
@@ -614,7 +617,8 @@ public class MinecraftEnvironment {
                 5.0f,
                 -1.0f,
                 -0.01f,
-                0.0f
+                0.0f,
+                0.001f
             );
         }
 
@@ -631,7 +635,8 @@ public class MinecraftEnvironment {
                 value(map, "win", 5.0f),
                 value(map, "draw", -1.0f),
                 value(map, "proximity", -0.01f),
-                value(map, "delta_distance", 0.0f)
+                value(map, "deltaDistance", 0.0f),
+                value(map, "slot_curriculum", 0.001f)
             );
         }
 
@@ -666,7 +671,8 @@ public class MinecraftEnvironment {
             values.put("win", win);
             values.put("draw", draw);
             values.put("proximity", proximity);
-            values.put("delta_distance", delta_distance);
+            values.put("deltaDistance", deltaDistance);
+            values.put("slot_curriculum", slotCurriculum);
             return values;
         }
     }

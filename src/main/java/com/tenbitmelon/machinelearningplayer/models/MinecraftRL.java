@@ -110,7 +110,7 @@ public class MinecraftRL extends Module {
         network.push_back("network_linear1", networkLinear1);
 
         if (args.featureFlags.contains(ExperimentConfig.FeatureFlag.LAYER_NORM)) {
-            LayerNormOptions layerNormOptions = new LayerNormOptions(new LongPointer(64));
+            LayerNormOptions layerNormOptions = new LayerNormOptions(new LongVector(new long[]{64}));
             LayerNormImpl layerNorm = new LayerNormImpl(layerNormOptions);
             network.push_back("network_layer_norm", layerNorm);
         }
@@ -140,7 +140,7 @@ public class MinecraftRL extends Module {
 
 
         if (args.featureFlags.contains(ExperimentConfig.FeatureFlag.LAYER_NORM)) {
-            LayerNormOptions layerNormOptions = new LayerNormOptions(new LongPointer(64));
+            LayerNormOptions layerNormOptions = new LayerNormOptions(new LongVector(new long[]{64}));
             LayerNormImpl layerNorm = new LayerNormImpl(layerNormOptions);
             soNetwork.push_back("so_layer_norm", layerNorm);
         }
