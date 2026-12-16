@@ -21,6 +21,7 @@ import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER
 import static com.tenbitmelon.machinelearningplayer.environment.Action.OFFSET_LOOK_CHANGE;
 import static com.tenbitmelon.machinelearningplayer.environment.Action.ROTATION_DEGREES_PER_UNIT;
 import static com.tenbitmelon.machinelearningplayer.environment.Action.SIZE_LOOK_CHANGE;
+import static com.tenbitmelon.machinelearningplayer.util.Utils.tensorString;
 
 public class MinecraftRL extends Module {
 
@@ -209,12 +210,8 @@ public class MinecraftRL extends Module {
         register_parameter("actor_continuous_logstd", continuousLogSTD);
         this.actorContinuousLogSTD = continuousLogSTD;
 
-        if (args.featureFlags.contains(ExperimentConfig.FeatureFlag.STATE_DEPENDENT_ROTATION_STD)) {
-            this.rotationLogStdWeight = torch.zeros(new long[]{SIZE_LOOK_CHANGE, lstmSize}, continuousLogSTD.options());
-            register_parameter("actor_continuous_logstd_weight", rotationLogStdWeight);
-        } else {
-            this.rotationLogStdWeight = null;
-        }
+        this.rotationLogStdWeight = torch.zeros(new long[]{SIZE_LOOK_CHANGE, lstmSize}, continuousLogSTD.options());
+        register_parameter("actor_continuous_logstd_weight", rotationLogStdWeight);
 
         /*
         self.critic = layer_init(nn.Linear(64, 1), std=1)
@@ -455,7 +452,6 @@ public class MinecraftRL extends Module {
         so_hidden = soNetork(serverObservation);
          */
 
-
         Tensor soHiddenTensor = serverObservationTensor == null ? null : this.soNetwork.forward(serverObservationTensor); // size (B, SO_HIDDEN_SIZE)
         if (soHiddenTensor != null) soHiddenTensor.retainReference();
 
@@ -552,13 +548,9 @@ public class MinecraftRL extends Module {
 
         Tensor continuousMeans = this.actorContinuousMeans.forward(hidden); // (batchSize, 2)
         Tensor continuousStds;  // (2,)
-        if (rotationLogStdWeight == null) {
-            continuousStds = torch.exp(torch.clamp(actorContinuousLogSTD, SCALAR_n5, SCALAR_2));
-        } else {
-            try (Tensor logits = torch.linear(hidden, rotationLogStdWeight, actorContinuousLogSTD);
-                 Tensor bounded = torch.clamp(logits, ROTATION_LOG_STD_MIN, ROTATION_LOG_STD_MAX)) {
-                continuousStds = torch.exp(bounded);
-            }
+        try (Tensor logits = torch.linear(hidden, rotationLogStdWeight, actorContinuousLogSTD);
+             Tensor bounded = torch.clamp(logits, ROTATION_LOG_STD_MIN, ROTATION_LOG_STD_MAX)) {
+            continuousStds = torch.exp(bounded);
         }
         if (rotationStdOut != null) rotationStdOut.copy_(continuousStds);
 

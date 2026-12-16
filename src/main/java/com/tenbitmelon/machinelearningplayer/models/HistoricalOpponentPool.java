@@ -135,7 +135,7 @@ public final class HistoricalOpponentPool implements AutoCloseable {
                 if (slot < 0) continue;
 
                 try (Tensor obs = observations.narrow(0, slot, 1);
-                     Tensor srvObs = observations.narrow(0, slot, 1);
+                     Tensor srvObs = serverObservations.narrow(0, slot, 1);
                      Tensor hidden = previousState.hiddenState().narrow(1, slot, 1);
                      Tensor cell = previousState.cellState().narrow(1, slot, 1);
                      MinecraftRL.LSTMState state = new MinecraftRL.LSTMState(hidden, cell);

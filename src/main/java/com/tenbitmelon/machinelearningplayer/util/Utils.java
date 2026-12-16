@@ -284,6 +284,7 @@ public class Utils {
 
 
     public static String tensorString(Tensor tensor) {
+        if (tensor == null) return "null";
         StringBuilder sb = new StringBuilder();
         sb.append(Arrays.toString(tensor.shape()));
         sb.append(": ");
