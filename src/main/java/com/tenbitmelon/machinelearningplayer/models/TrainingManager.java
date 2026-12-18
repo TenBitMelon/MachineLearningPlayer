@@ -118,6 +118,7 @@ public class TrainingManager {
     private static boolean needsPostTickStep = false;
     private static int numTerminations = 0;
     private static int numTruncations = 0;
+    private static LoggedStatistics accumulatedStatistics = new LoggedStatistics();
     private static Tensor[] observationViews;
     private static Tensor[] serverObservationViews;
     private static Tensor[] terminationViews;
@@ -465,6 +466,7 @@ public class TrainingManager {
         // Reset iteration stats
         numTerminations = 0;
         numTruncations = 0;
+        accumulatedStatistics = new LoggedStatistics();
         /*
         initial_lstm_state = (next_lstm_state[0].clone(), next_lstm_state[1].clone())
          */
@@ -632,17 +634,19 @@ public class TrainingManager {
         logMap.put("num_terminations", numTerminations);
         logMap.put("num_truncations", numTruncations);
 
-        logMap.put("bow_selected_steps", stepResult.stats().bowSelectedSteps());
-        logMap.put("bow_drawing_steps", stepResult.stats().bowDrawingSteps());
-        logMap.put("bow_fully_drawn_steps", stepResult.stats().bowFullyDrawnSteps());
-        logMap.put("shield_using_steps", stepResult.stats().shieldUsingSteps());
-        logMap.put("damage_dealt", stepResult.stats().damageDealt());
-        logMap.put("damage_taken", stepResult.stats().damageTaken());
-        logMap.put("damage_blocked", stepResult.stats().damageBlocked());
-        logMap.put("arrows_fired", stepResult.stats().arrowsFired());
-        logMap.put("arrows_hit", stepResult.stats().arrowsHit());
-        logMap.put("avg_hp_diff_on_terminate", stepResult.stats().avgHpDiffOnTerminate());
-        logMap.put("avg_distance_between", stepResult.stats().avgDistanceBetween());
+        accumulatedStatistics.add(stepResult.stats());
+
+        logMap.put("bow_selected_steps", accumulatedStatistics.bowSelectedSteps());
+        logMap.put("bow_drawing_steps", accumulatedStatistics.bowDrawingSteps());
+        logMap.put("bow_fully_drawn_steps", accumulatedStatistics.bowFullyDrawnSteps());
+        logMap.put("shield_using_steps", accumulatedStatistics.shieldUsingSteps());
+        logMap.put("damage_dealt", accumulatedStatistics.damageDealt());
+        logMap.put("damage_taken", accumulatedStatistics.damageTaken());
+        logMap.put("damage_blocked", accumulatedStatistics.damageBlocked());
+        logMap.put("arrows_fired", accumulatedStatistics.arrowsFired());
+        logMap.put("arrows_hit", accumulatedStatistics.arrowsHit());
+        logMap.put("avg_hp_diff_on_terminate", accumulatedStatistics.avgHpDiffOnTerminate());
+        logMap.put("avg_distance_between", accumulatedStatistics.avgDistanceBetween());
 
         scope.close();
 

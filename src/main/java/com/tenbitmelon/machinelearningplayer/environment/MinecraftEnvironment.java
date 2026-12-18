@@ -498,7 +498,7 @@ public class MinecraftEnvironment {
         RewardValues rewards = args.rewards;
 
         if (CURRENT_MODE == MachineLearningPlayer.Mode.TRAINING) {
-            reward += TrainingManager.curriculum.holdingBonus(lastSlotSelected);
+            reward += TrainingManager.curriculum.holdingBonus(lastSlotSelected) * rewards.slotCurriculum;
         }
 
         reward += rewards.damageDealt * damageDealt;

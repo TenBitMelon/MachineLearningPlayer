@@ -121,8 +121,7 @@ public class ExperimentConfig {
     /**
      * Feature flags for enabling or disabling specific features in the experiment.
      */
-    public Set<FeatureFlag> featureFlags = EnumSet.of(FeatureFlag.LAYER_NORM);
-    // public Set<FeatureFlag> featureFlags = EnumSet.noneOf(FeatureFlag.class);
+    public Set<FeatureFlag> featureFlags = EnumSet.noneOf(FeatureFlag.class);
     /**
      * Reward weights for the environment
      */
@@ -278,6 +277,7 @@ public class ExperimentConfig {
         ALLOCATOR_SNAPSHOT,
         MINIMAL_LOGGING,
         SKIP_PHYSICAL_BYTES,
-        DEBUG_REPEATABILITY_TEST
+        DEBUG_REPEATABILITY_TEST,
+        PROXIMITY_CURRICULUM,
     }
 }

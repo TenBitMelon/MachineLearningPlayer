@@ -1,5 +1,6 @@
 package com.tenbitmelon.machinelearningplayer.environment;
 
+import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 
 public class Curriculum {
@@ -20,7 +21,8 @@ public class Curriculum {
     }
 
     public static float proximityFade(int iteration) {
-        return (float) Curriculum.interpolate(iteration, 0, 600, 1.0, 0.0);
+        if (!TrainingManager.args.featureFlags.contains(ExperimentConfig.FeatureFlag.PROXIMITY_CURRICULUM)) return 1;
+        return (float) Curriculum.interpolate(iteration, 100, 600, 1.0, 0.0);
     }
 
     public void recordSlot(int slot) {

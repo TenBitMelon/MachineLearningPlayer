@@ -266,9 +266,9 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
     public void onWorldLoad(WorldLoadEvent event) {
         World world = event.getWorld();
         world.setTime(0);
-        world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
         world.setWeatherDuration(0);
         world.setStorm(false);
+        world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
         world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
         world.setGameRule(GameRule.DO_MOB_SPAWNING, false);
         world.setGameRule(GameRule.RANDOM_TICK_SPEED, 0);
@@ -277,6 +277,7 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
         world.setGameRule(GameRule.DO_INSOMNIA, false);
         world.setGameRule(GameRule.DO_IMMEDIATE_RESPAWN, true);
         world.setGameRule(GameRule.KEEP_INVENTORY, true);
+        world.setAutoSave(false);
 
         for (Entity entity : world.getEntities()) {
             if (entity instanceof Player player) {
