@@ -39,11 +39,22 @@ public class MachineLearningCommand {
                 return Command.SINGLE_SUCCESS;
             })
             .then(Commands.literal("sprint").executes(ctx -> {
-                TrainingManager.sprint = !TrainingManager.sprint;
-                ctx.getSource().getSender().sendPlainMessage("Sprint mode " + (TrainingManager.sprint ? "enabled" : "disabled"));
+                boolean enabled;
+                if (CURRENT_MODE == MachineLearningPlayer.Mode.EVALUATION) {
+                    //     todo:
+                    enabled = false;
+                } else {
+                    TrainingManager.sprint = !TrainingManager.sprint;
+                    enabled = TrainingManager.sprint;
+                }
+                ctx.getSource().getSender().sendPlainMessage("Sprint mode " + (enabled ? "enabled" : "disabled"));
                 return Command.SINGLE_SUCCESS;
             }))
             .then(Commands.literal("run").executes(ctx -> {
+                if (CURRENT_MODE == null) {
+                    ctx.getSource().getSender().sendPlainMessage("Select /ml mode eval or /ml mode train first.");
+                    return 0;
+                }
                 switch (CURRENT_MODE) {
                     case TRAINING -> {
                         TrainingManager.runTraining = !TrainingManager.runTraining;
@@ -51,7 +62,7 @@ public class MachineLearningCommand {
                         return Command.SINGLE_SUCCESS;
                     }
                     case EVALUATION -> {
-                        EvaluationManager.runEvaluation = !EvaluationManager.runEvaluation;
+                        // todo:
                         ctx.getSource().getSender().sendPlainMessage("Run evaluation " + (EvaluationManager.runEvaluation ? "enabled" : "disabled"));
                         return Command.SINGLE_SUCCESS;
                     }
@@ -77,11 +88,19 @@ public class MachineLearningCommand {
             }))
             .then(Commands.literal("productionRun").executes(ctx -> {
                 CommandSender sender = ctx.getSource().getSender();
+                if (CURRENT_MODE == null) {
+                    sender.sendPlainMessage("Select a mode first.");
+                    return 0;
+                }
+                if (CURRENT_MODE == MachineLearningPlayer.Mode.EVALUATION) {
+                    //     TODO:
+                } else {
+                    TrainingManager.sprint = true;
+                    TrainingManager.runTraining = true;
+                }
                 sender.sendPlainMessage("Starting production run...");
                 Debugger.disable();
                 Bukkit.dispatchCommand(sender, "ml clearUiCallbacks");
-                TrainingManager.sprint = true;
-                TrainingManager.runTraining = true;
                 return Command.SINGLE_SUCCESS;
             }))
             .then(Commands.literal("mode").executes(ctx -> {
@@ -90,13 +109,13 @@ public class MachineLearningCommand {
                         }
                         return Command.SINGLE_SUCCESS;
                     })
-                    .then(Commands.literal("eval")
+                    .then(Commands.literal("eval").requires(source -> CURRENT_MODE == null)
                         .executes(ctx -> {
-                            EvaluationManager.setup(TrainingManager.args);
+                            EvaluationManager.setup();
                             CURRENT_MODE = MachineLearningPlayer.Mode.EVALUATION;
                             return Command.SINGLE_SUCCESS;
                         }))
-                    .then(Commands.literal("train")
+                    .then(Commands.literal("train").requires(source -> CURRENT_MODE == null)
                         .executes(ctx -> {
                             TrainingManager.setup();
                             CURRENT_MODE = MachineLearningPlayer.Mode.TRAINING;

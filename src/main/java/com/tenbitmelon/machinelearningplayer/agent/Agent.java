@@ -6,6 +6,7 @@ import com.tenbitmelon.machinelearningplayer.debugger.ui.ControlsWindow;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.Control;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.TextControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
+import com.tenbitmelon.machinelearningplayer.environment.Action;
 import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import com.tenbitmelon.machinelearningplayer.models.EvaluationManager;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
@@ -39,9 +40,7 @@ import org.bukkit.craftbukkit.CraftWorld;
 import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.joml.Vector3d;
 
-import java.util.ArrayList;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
@@ -52,7 +51,7 @@ public class Agent extends ServerPlayer {
     public final EntityPlayerActionPack actionPack = new EntityPlayerActionPack(this);
     final ControlsWindow debugWindow = Debugger.isEnabled() ? new ControlsWindow() : null;
     final TextControl infoDisplayControl = new TextControl("Latest Info: ");
-    private final ArrayList<Control> observationSectionControls = new ArrayList<>();
+    private final HashMap<String, TextControl> observationSectionControls = new HashMap<>();
     private boolean ready = false;
     private float damageBlockedThisTick;
 
@@ -141,28 +140,52 @@ public class Agent extends ServerPlayer {
         return builder.append("]").toString();
     }
 
+    private void addDisplayLine(String name, String value) {
+        observationSectionControls.computeIfAbsent(name, key -> {
+            TextControl textControl = new TextControl(key, value);
+            debugWindow.addControl(textControl);
+            return textControl;
+        }).setValue(value);
+    }
+
     public void displayObservation(Observation observation) {
         if (debugWindow == null || !Debugger.isEnabled()) return;
-        observationSectionControls.forEach(debugWindow::removeControl);
-        observationSectionControls.clear();
 
-        observationSectionControls.add(new TextControl(""));
-        observationSectionControls.add(new TextControl("Latest Observation:"));
-        observationSectionControls.add(new TextControl("Pitch", formatObservationArray(observation.pitch())));
-        observationSectionControls.add(new TextControl("Sprinting", formatObservationArray(observation.sprinting())));
-        observationSectionControls.add(new TextControl("Sneaking", formatObservationArray(observation.sneaking())));
-        observationSectionControls.add(new TextControl("On Ground", formatObservationArray(observation.onGround())));
-        observationSectionControls.add(new TextControl("Opponent Vec", formatObservationArray(observation.opponentDirectionVec())));
-        observationSectionControls.add(new TextControl("Opponent Distance", formatObservationArray(observation.opponentDistance())));
-        observationSectionControls.add(new TextControl("Opponent Velocity Vec", formatObservationArray(observation.opponentVelocityVec())));
-        observationSectionControls.add(new TextControl("Opponent Look Direction Vec", formatObservationArray(observation.opponentLookDirectionVec())));
-        observationSectionControls.add(new TextControl("Attack Cooldown", formatObservationArray(observation.attackCooldown())));
-        observationSectionControls.add(new TextControl("Health", this.getHealth() + "/" + this.getMaxHealth()));
+        addDisplayLine("Pitch", formatObservationArray(observation.pitch()));
+        addDisplayLine("Sprinting", formatObservationArray(observation.sprinting()));
+        addDisplayLine("Sneaking", formatObservationArray(observation.sneaking()));
+        addDisplayLine("On Ground", formatObservationArray(observation.onGround()));
+        addDisplayLine("Observed Health", formatObservationArray(observation.health()));
+        addDisplayLine("Invulnerability", formatObservationArray(observation.invulnerability()));
+        addDisplayLine("Velocity Vec", formatObservationArray(observation.velocityVec()));
+        addDisplayLine("Attack Cooldown", formatObservationArray(observation.attackCooldown()));
+        addDisplayLine("Use Duration", formatObservationArray(observation.useDuration()));
+        addDisplayLine("Opponent Vec", formatObservationArray(observation.opponentDirectionVec()));
+        addDisplayLine("Opponent Distance", formatObservationArray(observation.opponentDistance()));
+        addDisplayLine("Opponent Velocity Vec", formatObservationArray(observation.opponentVelocityVec()));
+        addDisplayLine("Opponent Look Direction Vec", formatObservationArray(observation.opponentLookDirectionVec()));
+        addDisplayLine("Opponent Slot", formatObservationArray(observation.opponentSlot()));
+        addDisplayLine("Opponent Sprinting", formatObservationArray(observation.opponentSprinting()));
+        addDisplayLine("Opponent Sneaking", formatObservationArray(observation.opponentSneaking()));
+        addDisplayLine("Opponent On Ground", formatObservationArray(observation.opponentOnGround()));
+        addDisplayLine("Opponent Invulnerability", formatObservationArray(observation.opponentInvulnerability()));
+        addDisplayLine("Health", this.getHealth() + "/" + this.getMaxHealth());
 
-
-        for (Control control : observationSectionControls) {
-            debugWindow.addControl(control);
+        // todo make like image
+        float[] heightMap = observation.localHeightMap();
+        for (int row = 0; row < 7; row++) {
+            addDisplayLine("Local Height Map Row " + row,
+                formatObservationArray(Arrays.copyOfRange(heightMap, row * 7, (row + 1) * 7)));
         }
+
+        Action previousAction = new Action(observation.previousAction(), 0);
+        addDisplayLine("Previous Forward Move", String.valueOf(previousAction.forwardMoveKey()));
+        addDisplayLine("Previous Strafe Move", String.valueOf(previousAction.strafeMoveKey()));
+        addDisplayLine("Previous Sprint/Sneak", String.valueOf(previousAction.sprintingSneaking()));
+        addDisplayLine("Previous Attack/Use", String.valueOf(previousAction.attackUseItem()));
+        addDisplayLine("Previous Jump", String.valueOf(previousAction.jumping()));
+        addDisplayLine("Previous Slot", String.valueOf(previousAction.slotChange()));
+        addDisplayLine("Previous Look Change (Yaw/Pitch)", formatObservationArray(new float[]{previousAction.lookChange().x, previousAction.lookChange().y}));
     }
 
     public boolean isReady() {

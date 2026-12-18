@@ -256,6 +256,7 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
             net.minecraft.world.entity.Entity handle = ((CraftEntity) entity).getHandle();
             if (!(handle instanceof LivingEntity)) {
                 player.sendPlainMessage("Target must be a living entity.");
+                return;
             }
             EvaluationManager.getEnvironment().setTarget((LivingEntity) handle);
             player.sendPlainMessage("Set evaluation target to " + handle.getName());

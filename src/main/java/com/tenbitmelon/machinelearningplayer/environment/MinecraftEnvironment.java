@@ -41,11 +41,12 @@ public class MinecraftEnvironment {
     public final int posX;
     public final int posZ;
     public final int environmentId;
-    private final ExperimentConfig args;
     private final int[][] heightMap = new int[32][32];
     public Agent agent;
     public LivingEntity targetEntity;
     public Action lastAction;
+    private ExperimentConfig args;
+    private int evaluationIteration;
     private MinecraftEnvironment targetEnvironment;
     private double terrainScale = 1f;
     // TextWindow environmentLog;
@@ -87,7 +88,7 @@ public class MinecraftEnvironment {
         completableFuture.whenComplete((agent, throwable) -> {
             if (throwable == null) {
                 this.agent = agent;
-                this.reset();
+                if (targetEntity != null) this.reset();
             }
         });
     }
@@ -512,7 +513,7 @@ public class MinecraftEnvironment {
             reward += rewards.arrowFired;
         }
 
-        float proximityCurriculumFade = Curriculum.proximityFade(TrainingManager.iteration);
+        float proximityCurriculumFade = Curriculum.proximityFade(CURRENT_MODE == MachineLearningPlayer.Mode.TRAINING ? TrainingManager.iteration : evaluationIteration);
         reward += rewards.proximity * distanceTo * proximityCurriculumFade;
         reward += rewards.deltaDistance * deltaDistance * proximityCurriculumFade;
 
@@ -636,7 +637,7 @@ public class MinecraftEnvironment {
                 value(map, "draw", -1.0f),
                 value(map, "proximity", -0.01f),
                 value(map, "deltaDistance", 0.0f),
-                value(map, "slot_curriculum", 0.001f)
+                value(map, "slotCurriculum", 0.001f)
             );
         }
 
@@ -672,7 +673,7 @@ public class MinecraftEnvironment {
             values.put("draw", draw);
             values.put("proximity", proximity);
             values.put("deltaDistance", deltaDistance);
-            values.put("slot_curriculum", slotCurriculum);
+            values.put("slotCurriculum", slotCurriculum);
             return values;
         }
     }

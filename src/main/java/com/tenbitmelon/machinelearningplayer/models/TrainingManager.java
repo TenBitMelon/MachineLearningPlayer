@@ -862,6 +862,7 @@ public class TrainingManager {
         for epoch in range(args.update_epochs):
             */
 
+        int epochsCompleted = 0;
         for (int epoch = 0; epoch < args.updateEpochs; epoch++) {
             PointerScope epochScope = new PointerScope();
 
@@ -1179,12 +1180,15 @@ public class TrainingManager {
 
             epochScope.close();
 
+            epochsCompleted++;
             if (args.targetKl != null && avgApproxKl > args.targetKl) {
                 LOGGER.warn("Target KL ({}) exceeded ({}). Breaking from update epochs.", args.targetKl, avgApproxKl);
                 break;
             }
 
         }
+
+        logMap.put("epochs_completed", epochsCompleted);
 
         LOGGER.info("==================== Finished Epoch for Iteration:   {}, Pointers:   {} ====================", iteration, Pointer.totalCount());
 

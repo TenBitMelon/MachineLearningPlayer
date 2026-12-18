@@ -22,7 +22,7 @@ public class Curriculum {
 
     public static float proximityFade(int iteration) {
         if (!TrainingManager.args.featureFlags.contains(ExperimentConfig.FeatureFlag.PROXIMITY_CURRICULUM)) return 1;
-        return (float) Curriculum.interpolate(iteration, 100, 600, 1.0, 0.0);
+        return (float) Curriculum.interpolate(iteration, 100, 600, 1.0, 0.25);
     }
 
     public void recordSlot(int slot) {

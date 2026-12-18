@@ -171,6 +171,42 @@ public class Observation {
         return Arrays.copyOfRange(data, OFFSET_USE_DURATION, OFFSET_USE_DURATION + SIZE_USE_DURATION); // (OBSERVATION_SPACE_SIZE,) -> (1,)
     }
 
+    public float[] health() {
+        return Arrays.copyOfRange(data, OFFSET_HEALTH, OFFSET_HEALTH + SIZE_HEALTH);
+    }
+
+    public float[] invulnerability() {
+        return Arrays.copyOfRange(data, OFFSET_INVULNERABILITY, OFFSET_INVULNERABILITY + SIZE_INVULNERABILITY);
+    }
+
+    public float[] velocityVec() {
+        return Arrays.copyOfRange(data, OFFSET_VELOCITY_VEC, OFFSET_VELOCITY_VEC + SIZE_VELOCITY_VEC);
+    }
+
+    public float[] opponentSlot() {
+        return Arrays.copyOfRange(data, OFFSET_OPPONENT_SLOT, OFFSET_OPPONENT_SLOT + SIZE_OPPONENT_SLOT);
+    }
+
+    public float[] opponentSprinting() {
+        return Arrays.copyOfRange(data, OFFSET_OPPONENT_SPRINTING, OFFSET_OPPONENT_SPRINTING + SIZE_OPPONENT_SPRINTING);
+    }
+
+    public float[] opponentSneaking() {
+        return Arrays.copyOfRange(data, OFFSET_OPPONENT_SNEAKING, OFFSET_OPPONENT_SNEAKING + SIZE_OPPONENT_SNEAKING);
+    }
+
+    public float[] opponentOnGround() {
+        return Arrays.copyOfRange(data, OFFSET_OPPONENT_ON_GROUND, OFFSET_OPPONENT_ON_GROUND + SIZE_OPPONENT_ON_GROUND);
+    }
+
+    public float[] opponentInvulnerability() {
+        return Arrays.copyOfRange(data, OFFSET_OPPONENT_INVULNERABILITY, OFFSET_OPPONENT_INVULNERABILITY + SIZE_OPPONENT_INVULNERABILITY);
+    }
+
+    public float[] previousAction() {
+        return Arrays.copyOfRange(data, OFFSET_ACTION_SPACE, OFFSET_ACTION_SPACE + SIZE_ACTION_SPACE);
+    }
+
 
     /**
      * Local Height Map:
