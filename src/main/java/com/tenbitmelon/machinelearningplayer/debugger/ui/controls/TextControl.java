@@ -37,4 +37,8 @@ public class TextControl extends Control {
     public void setValue(String value) {
         this.value = Component.text(value);
     }
+
+    public void setValue(TextComponent value) {
+        this.value = value;
+    }
 }

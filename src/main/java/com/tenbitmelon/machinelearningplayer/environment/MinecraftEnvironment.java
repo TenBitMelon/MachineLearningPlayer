@@ -4,6 +4,7 @@ import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.MachineLearningPlayer;
 import com.tenbitmelon.machinelearningplayer.agent.Agent;
 import com.tenbitmelon.machinelearningplayer.agent.EntityPlayerActionPack;
+import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.models.LoggedStatistics;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import net.minecraft.server.MinecraftServer;
@@ -12,6 +13,8 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import org.bukkit.Bukkit;
@@ -19,8 +22,16 @@ import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.craftbukkit.CraftServer;
+import org.bukkit.craftbukkit.entity.CraftEntity;
+import org.bukkit.craftbukkit.entity.CraftLivingEntity;
 import org.bukkit.craftbukkit.inventory.CraftItemStack;
 import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.Arrow;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityShootBowEvent;
+import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.LinkedHashMap;
@@ -31,11 +42,9 @@ import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.CURREN
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
 import static com.tenbitmelon.machinelearningplayer.util.Utils.*;
 
-public class MinecraftEnvironment {
+public class MinecraftEnvironment implements Listener {
 
     public static final int NORMALIZATION_DISTANCE = 15;
-    public static final int MIN_TICKS_ARROW_FIRED = 4;
-    public static final int MIN_TICKS_FULL_DRAW = 20;
     private static int nextEnvironmentId = 0;
     public final Vec3 centerPosition;
     public final int posX;
@@ -54,9 +63,11 @@ public class MinecraftEnvironment {
     private float lastKnownTargetHealth = 0.0f;
     private float lastKnownMyHealth = 0.0f;
     private float lastKnownDistanceToTarget = 0.0f;
-    private int ticksActionUse = 0;
+    private boolean fullDrawRewarded = false;
+    private boolean fullDrawRewardPending = false;
     private int lastSlotSelected = 0;
     private boolean arrowWasFired = false;
+    private boolean hitTargetWithArrow = false;
 
     public MinecraftEnvironment(ExperimentConfig args) {
         this.args = args;
@@ -91,6 +102,8 @@ public class MinecraftEnvironment {
                 if (targetEntity != null) this.reset();
             }
         });
+
+        Bukkit.getPluginManager().registerEvents(this, MachineLearningPlayer.PLUGIN);
     }
 
     public static double[] getRandomPointInCircle(double minDist, double maxDist) {
@@ -104,6 +117,10 @@ public class MinecraftEnvironment {
         double x = radius * Math.cos(angle);
         double y = radius * Math.sin(angle);
         return new double[]{x, y};
+    }
+
+    private static float normalizedUseDuration(LivingEntity entity) {
+        return Math.clamp(entity.getTicksUsingItem() / (float) BowItem.MAX_DRAW_DURATION, 0f, 1f);
     }
 
     public void generateFloorForChunk(int chunkX, int xChunkOffset, int chunkZ, int zChunkOffset) {
@@ -216,6 +233,10 @@ public class MinecraftEnvironment {
         }
     }
 
+    public void configureEvaluation(ExperimentConfig config) {
+        args = config;
+    }
+
     public void setTarget(LivingEntity target) {
         this.targetEntity = target;
         this.targetEnvironment = null;
@@ -234,7 +255,7 @@ public class MinecraftEnvironment {
         return new ServerObservation(
             targetEntity.getHealth() / targetEntity.getMaxHealth(),
             targetEnvironment.agent.getAttackStrengthScale(0.0f),
-            (float) Math.clamp(targetEnvironment.ticksActionUse / 20.0, 0f, 1f),
+            normalizedUseDuration(targetEnvironment.agent),
             targetEnvironment.lastAction
         );
     }
@@ -278,13 +299,13 @@ public class MinecraftEnvironment {
         float attackStrengthTicker = agent.getAttackStrengthScale(0.0f); // not actually attack cooldown, but it's the damage scaling that I assume is 0-1
 
         // Use duration
-        float useDuration = (float) Math.clamp(ticksActionUse / 20.0, 0f, 1f);
+        float useDuration = normalizedUseDuration(agent);
 
         // My health
         float myHealth = agent.getHealth() / agent.getMaxHealth();
         float myInvulnerability = agent.invulnerableTime / 20.0f;
 
-        // Local height map rotated relative to the agent's orientation, centered on the agent, and normalized by an expected max relative height difference (e.g. 10 blocks)
+        // Local height map rotated relative to the agent's orientation, centered on the agent
         float[] localHeightMap = new float[Observation.SIZE_LOCAL_HEIGHT_MAP];
         for (int x = 0; x < 7; x++) {
             for (int z = 0; z < 7; z++) {
@@ -297,13 +318,13 @@ public class MinecraftEnvironment {
                 int worldZ = (int) (agent.getZ() + vec.z);
 
                 // Clamp to the generated area, extending the boundary height into out-of-bounds cells
-                int envX = Math.max(0, Math.min(31, worldX - posX));
-                int envZ = Math.max(0, Math.min(31, worldZ - posZ));
+                int envX = Math.clamp(worldX - posX, 0, 31);
+                int envZ = Math.clamp(worldZ - posZ, 0, 31);
 
                 // Get the height of the block at this world coordinate
                 int blockY = heightMap[envX][envZ];
                 float relativeHeight = (float) (blockY - agent.getY());
-                localHeightMap[x * 7 + z] = relativeHeight / 10.0f; // Normalize by expected max relative height
+                localHeightMap[x * 7 + z] = relativeHeight / 5.0f;
             }
         }
 
@@ -397,8 +418,11 @@ public class MinecraftEnvironment {
         lastKnownTargetHealth = targetEntity.getMaxHealth();
         lastKnownMyHealth = agent.getMaxHealth();
         lastKnownDistanceToTarget = 0.0f;
-        ticksActionUse = 0;
+        fullDrawRewarded = false;
+        fullDrawRewardPending = false;
         lastSlotSelected = 0;
+        arrowWasFired = false;
+        hitTargetWithArrow = false;
     }
 
     public void preTickStep(Action action) {
@@ -446,27 +470,25 @@ public class MinecraftEnvironment {
         agent.actionPack.setStrafing(moveRight);
 
         int slotChange = action.slotChange();
-        agent.getInventory().setSelectedSlot(slotChange);
-        if (lastSlotSelected != slotChange) {
-            ticksActionUse = 0;
-        }
-
-        arrowWasFired = false;
+        boolean switchingSlot = agent.getInventory().getSelectedSlot() != slotChange;
         int attackUse = action.attackUseItem();
+
+        updateFullDrawReward();
+        if (switchingSlot || attackUse != 2) {
+            if (switchingSlot && attackUse != 0) {
+                agent.stopUsingItem();
+            }
+            agent.actionPack.stop(EntityPlayerActionPack.ActionType.USE);
+            fullDrawRewarded = false;
+        }
+        agent.getInventory().setSelectedSlot(slotChange);
+
         if (attackUse == 2) {
-            if (ticksActionUse == 0 || lastSlotSelected != slotChange) {
+            if (!agent.actionPack.hasAction(EntityPlayerActionPack.ActionType.USE)) {
                 agent.actionPack.start(EntityPlayerActionPack.ActionType.USE, EntityPlayerActionPack.Action.continuous());
             }
-            ticksActionUse++;
-        } else {
-            if (lastSlotSelected == 1 && slotChange == 1 && ticksActionUse >= MIN_TICKS_ARROW_FIRED)
-                arrowWasFired = true;
-
-            agent.actionPack.stop(EntityPlayerActionPack.ActionType.USE);
-            ticksActionUse = 0;
-            if (attackUse == 1) {
-                agent.actionPack.start(EntityPlayerActionPack.ActionType.ATTACK, EntityPlayerActionPack.Action.once());
-            }
+        } else if (attackUse == 1) {
+            agent.actionPack.start(EntityPlayerActionPack.ActionType.ATTACK, EntityPlayerActionPack.Action.once());
         }
 
         lastSlotSelected = slotChange;
@@ -476,8 +498,6 @@ public class MinecraftEnvironment {
         float myHealth = agent.getHealth();
         float targetHealth = targetEntity.getHealth();
         float healthDiff = Math.abs(targetHealth - myHealth);
-
-        DamageSource targetDamageSource = targetEntity.getLastDamageSource();
 
         float myDamageBlocked = agent.damageBlocked();
 
@@ -506,14 +526,16 @@ public class MinecraftEnvironment {
         reward += rewards.damageTaken * damageTaken;
         // reward += -0.001f; // timestep cost
 
-        if (lastSlotSelected == 1 && ticksActionUse == MIN_TICKS_FULL_DRAW) {
+        updateFullDrawReward();
+        if (fullDrawRewardPending) {
             reward += rewards.bowFullyCharged;
+            fullDrawRewardPending = false;
         }
         if (arrowWasFired) {
             reward += rewards.arrowFired;
         }
 
-        float proximityCurriculumFade = Curriculum.proximityFade(CURRENT_MODE == MachineLearningPlayer.Mode.TRAINING ? TrainingManager.iteration : evaluationIteration);
+        float proximityCurriculumFade = Curriculum.proximityFade(TrainingManager.iteration);
         reward += rewards.proximity * distanceTo * proximityCurriculumFade;
         reward += rewards.deltaDistance * deltaDistance * proximityCurriculumFade;
 
@@ -526,10 +548,8 @@ public class MinecraftEnvironment {
         reward += rewards.lookingAtTarget * targetLooking;
 
         // Hitting with an arrow
-        boolean hitTargetWithArrow = false;
-        if (damageDealt > 0 && targetDamageSource != null && targetDamageSource.is(DamageTypes.ARROW)) {
+        if (hitTargetWithArrow) {
             reward += rewards.hittingWithArrow;
-            hitTargetWithArrow = true;
         }
 
         StepResult.Outcome outcome = null;
@@ -559,9 +579,9 @@ public class MinecraftEnvironment {
 
         LoggedStatistics stats = new LoggedStatistics();
         stats.addBowSelectedSteps(lastSlotSelected == 1);
-        stats.addBowDrawingSteps(lastSlotSelected == 1 && ticksActionUse > 0);
-        stats.addBowFullyDrawnSteps(lastSlotSelected == 1 && ticksActionUse >= MIN_TICKS_FULL_DRAW);
-        stats.addShieldUsingSteps(lastSlotSelected == 0 && ticksActionUse > 0);
+        stats.addBowDrawingSteps(isDrawingBow());
+        stats.addBowFullyDrawnSteps(isBowFullyDrawn());
+        stats.addShieldUsingSteps(agent.isUsingItem() && agent.getUseItem().is(Items.SHIELD));
         stats.addDamageDealt(damageDealt);
         stats.addDamageTaken(damageTaken);
         stats.addDamageBlocked(myDamageBlocked);
@@ -569,6 +589,9 @@ public class MinecraftEnvironment {
         stats.addArrowsHit(hitTargetWithArrow);
         if (terminated) stats.addHpDiffOnTerminate(healthDiff);
         stats.addDistanceBetween(distanceTo);
+
+        arrowWasFired = false;
+        hitTargetWithArrow = false;
 
         return new StepResult(
             observation,
@@ -583,11 +606,42 @@ public class MinecraftEnvironment {
         );
     }
 
+    private boolean isDrawingBow() {
+        return agent.isUsingItem() && agent.getUseItem().is(Items.BOW);
+    }
+
+    private boolean isBowFullyDrawn() {
+        return isDrawingBow() && BowItem.getPowerForTime(agent.getTicksUsingItem()) >= 1.0f;
+    }
+
+    private void updateFullDrawReward() {
+        if (!isDrawingBow()) {
+            fullDrawRewarded = false;
+        } else if (!fullDrawRewarded && isBowFullyDrawn()) {
+            fullDrawRewarded = true;
+            fullDrawRewardPending = true;
+        }
+    }
 
     public boolean isReady() {
         return agent != null && agent.isReady();
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlayerFireArrow(EntityShootBowEvent event) {
+        if (agent == null) return;
+        if (!event.getEntity().equals(this.agent.getBukkitEntity())) return;
+        this.arrowWasFired = true;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onArrowHitEvent(ProjectileHitEvent event) {
+        if (agent == null || targetEntity == null) return;
+        if (!(event.getEntity() instanceof Arrow arrow)) return;
+        if (!this.agent.getBukkitEntity().equals(arrow.getShooter())) return;
+        if (!this.targetEntity.getBukkitEntity().equals(event.getHitEntity())) return;
+        this.hitTargetWithArrow = true;
+    }
 
     public record RewardValues(
         float damageTaken,
@@ -604,6 +658,7 @@ public class MinecraftEnvironment {
         float deltaDistance,
         float slotCurriculum
     ) {
+        private static final RewardValues DEFAULTS = new RewardValues();
 
         public RewardValues() {
             this(
@@ -615,7 +670,7 @@ public class MinecraftEnvironment {
                 0.004f,
                 0.8f,
                 -5.0f,
-                5.0f,
+                6.0f,
                 -1.0f,
                 -0.01f,
                 0.0f,
@@ -625,19 +680,19 @@ public class MinecraftEnvironment {
 
         public RewardValues(Map<Object, Object> map) {
             this(
-                value(map, "damageTaken", -0.08f),
-                value(map, "damageDealt", 0.08f),
-                value(map, "damageBlocked", 0.01f),
-                value(map, "bowFullyCharged", 0.1f),
-                value(map, "arrowFired", 0.05f),
-                value(map, "lookingAtTarget", 0.004f),
-                value(map, "hittingWithArrow", 0.8f),
-                value(map, "loss", -5.0f),
-                value(map, "win", 5.0f),
-                value(map, "draw", -1.0f),
-                value(map, "proximity", -0.01f),
-                value(map, "deltaDistance", 0.0f),
-                value(map, "slotCurriculum", 0.001f)
+                value(map, "damageTaken", DEFAULTS.damageTaken),
+                value(map, "damageDealt", DEFAULTS.damageDealt),
+                value(map, "damageBlocked", DEFAULTS.damageBlocked),
+                value(map, "bowFullyCharged", DEFAULTS.bowFullyCharged),
+                value(map, "arrowFired", DEFAULTS.arrowFired),
+                value(map, "lookingAtTarget", DEFAULTS.lookingAtTarget),
+                value(map, "hittingWithArrow", DEFAULTS.hittingWithArrow),
+                value(map, "loss", DEFAULTS.loss),
+                value(map, "win", DEFAULTS.win),
+                value(map, "draw", DEFAULTS.draw),
+                value(map, "proximity", DEFAULTS.proximity),
+                value(map, "deltaDistance", DEFAULTS.deltaDistance),
+                value(map, "slotCurriculum", DEFAULTS.slotCurriculum)
             );
         }
 

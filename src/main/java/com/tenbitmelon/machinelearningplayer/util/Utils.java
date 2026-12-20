@@ -3,7 +3,9 @@ package com.tenbitmelon.machinelearningplayer.util;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.format.Style;
 import org.apache.commons.lang3.tuple.MutableTriple;
 import org.bytedeco.pytorch.Tensor;
 
@@ -218,7 +220,35 @@ public class Utils {
     }
 
     public static int componentWidth(Component component) {
-        return componentWidth(component, false);
+        return componentLines(component).stream().mapToInt(line -> componentWidth(line, false)).max().orElse(0);
+    }
+
+    public static List<Component> componentLines(Component component) {
+        List<Component> lines = new ArrayList<>();
+        lines.add(Component.empty());
+        appendComponentLines(component, Style.empty(), lines);
+        return lines;
+    }
+
+    private static void appendComponentLines(Component component, Style inherited, List<Component> lines) {
+        Style style = component.style().merge(inherited, Style.Merge.Strategy.IF_ABSENT_ON_TARGET);
+
+        if (component instanceof TextComponent text) {
+            String[] parts = text.content().split("\\r\\n|\\r|\\n", -1);
+
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) lines.add(Component.empty());
+                int last = lines.size() - 1;
+                lines.set(last, lines.get(last).append(Component.text(parts[i]).style(style)));
+            }
+        } else {
+            int last = lines.size() - 1;
+            lines.set(last, lines.get(last).append(component.children(List.of()).style(style)));
+        }
+
+        for (Component child : component.children()) {
+            appendComponentLines(child, style, lines);
+        }
     }
 
     private static int componentWidth(Component component, boolean inheritedBold) {
@@ -320,6 +350,23 @@ public class Utils {
             sb.append("\n");
         }
         sb.append(indentStr).append("]");
+    }
+
+    public static String formatFloatArray(float[] values) {
+        StringBuilder builder = new StringBuilder("[");
+        for (int i = 0; i < values.length; i++) {
+            if (i > 0) builder.append(", ");
+            builder.append(String.format("%.2f", values[i]));
+        }
+        return builder.append("]").toString();
+    }
+
+    public static TextComponent formatHeightArray(float[] values) {
+        TextComponent.Builder builder = Component.text();
+        for (float value : values) {
+            builder.append(Component.text("█", TextColor.lerp(value / 2 + 1, TextColor.color(0, 0, 255), TextColor.color(255, 0, 0))));
+        }
+        return builder.build();
     }
 
     // def szudzik_unpairing(index: Index0):

@@ -1,6 +1,7 @@
 package com.tenbitmelon.machinelearningplayer;
 
 import com.tenbitmelon.machinelearningplayer.environment.MinecraftEnvironment.RewardValues;
+import com.tenbitmelon.machinelearningplayer.models.HistoricalOpponentPool;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.TypeDescription;
@@ -16,10 +17,7 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.EnumSet;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 
 public class ExperimentConfig {
 
@@ -77,7 +75,9 @@ public class ExperimentConfig {
      * Coefficient of the entropy.
      */
     public float entCoef = 0.01f;
-    /** Identifies the directory holding this run's configuration, logs, and checkpoints. */
+    /**
+     * Identifies the directory holding this run's configuration, logs, and checkpoints.
+     */
     public String experimentId = UUID.randomUUID().toString();
     /**
      * The number of parallel game environments.
@@ -112,7 +112,7 @@ public class ExperimentConfig {
     /**
      * Probability per duel of using a frozen historical opponent.
      */
-    public double historicalOpponentProbability = 0.2;
+    public double historicalOpponentProbability = 0.3;
     /**
      * Save an opponent snapshot after this many completed PPO iterations.
      */
@@ -126,6 +126,11 @@ public class ExperimentConfig {
      * Reward weights for the environment
      */
     public RewardValues rewards = new RewardValues();
+    /**
+     * External match historical snapshots to train against
+     */
+    public HistoricalOpponentPool.HistoricalOpponent[] historicalOpponents = new HistoricalOpponentPool.HistoricalOpponent[0];
+
 
     public ExperimentConfig() {}
 
@@ -145,6 +150,9 @@ public class ExperimentConfig {
                             if (RewardValues.class.equals(node.getType())) {
                                 Map<Object, Object> map = constructMapping((MappingNode) node);
                                 return new RewardValues(map);
+                            } else if (HistoricalOpponentPool.HistoricalOpponent.class.equals(node.getType())) {
+                                Map<Object, Object> map = constructMapping((MappingNode) node);
+                                return new HistoricalOpponentPool.HistoricalOpponent(map);
                             }
                             return super.construct(node);
                         }
@@ -184,29 +192,6 @@ public class ExperimentConfig {
         }
     }
 
-    /** Copy inference settings for evaluation with a different environment count. */
-    public ExperimentConfig copyWithNumEnvs(int newNumEnvs) {
-        ExperimentConfig c = new ExperimentConfig();
-        c.gamma = gamma;
-        c.gaeLambda = gaeLambda;
-        c.learningRate = learningRate;
-        c.entCoef = entCoef;
-        c.experimentId = experimentId;
-        c.numEnvs = newNumEnvs;
-        c.numSteps = numSteps;
-        c.maxEnvironmentSteps = maxEnvironmentSteps;
-        c.numIterations = numIterations;
-        c.startingCheckpoint = startingCheckpoint;
-        c.checkpointInterval = checkpointInterval;
-        c.historicalOpponentProbability = historicalOpponentProbability;
-        c.snapshotInterval = snapshotInterval;
-        c.batchSize = newNumEnvs * numSteps;
-        c.featureFlags = EnumSet.copyOf(featureFlags.isEmpty()
-            ? EnumSet.noneOf(FeatureFlag.class) : featureFlags);
-        c.rewards = rewards;
-        return c;
-    }
-
     public void save() {
         String filePath = "training/" + this.experimentId + "/args.yaml";
         try {
@@ -224,6 +209,12 @@ public class ExperimentConfig {
                     this.representers.put(RewardValues.class, data ->
                         representMapping(Tag.MAP,
                             ((RewardValues) data).toMap(),
+                            DumperOptions.FlowStyle.BLOCK)
+                    );
+
+                    this.representers.put(HistoricalOpponentPool.HistoricalOpponent.class, data ->
+                        representMapping(Tag.MAP,
+                            ((HistoricalOpponentPool.HistoricalOpponent) data).toMap(),
                             DumperOptions.FlowStyle.BLOCK)
                     );
 
@@ -246,19 +237,20 @@ public class ExperimentConfig {
     @Override
     public String toString() {
         return "ExperimentConfig{" +
-            "learningRate=" + learningRate +
-            ", annealLr=" + annealLr +
-            ", gamma=" + gamma +
-            ", gaeLambda=" + gaeLambda +
+            "annealLr=" + annealLr +
             ", numMinibatches=" + numMinibatches +
             ", updateEpochs=" + updateEpochs +
             ", normAdv=" + normAdv +
             ", clipCoef=" + clipCoef +
             ", clipVloss=" + clipVloss +
-            ", entCoef=" + entCoef +
             ", vfCoef=" + vfCoef +
             ", maxGradNorm=" + maxGradNorm +
             ", targetKl=" + targetKl +
+            ", learningRate=" + learningRate +
+            ", gamma=" + gamma +
+            ", gaeLambda=" + gaeLambda +
+            ", entCoef=" + entCoef +
+            ", experimentId='" + experimentId + '\'' +
             ", numEnvs=" + numEnvs +
             ", numSteps=" + numSteps +
             ", maxEnvironmentSteps=" + maxEnvironmentSteps +
@@ -268,6 +260,9 @@ public class ExperimentConfig {
             ", checkpointInterval=" + checkpointInterval +
             ", historicalOpponentProbability=" + historicalOpponentProbability +
             ", snapshotInterval=" + snapshotInterval +
+            ", featureFlags=" + featureFlags +
+            ", rewards=" + rewards +
+            ", historicalOpponents=" + Arrays.toString(historicalOpponents) +
             '}';
     }
 

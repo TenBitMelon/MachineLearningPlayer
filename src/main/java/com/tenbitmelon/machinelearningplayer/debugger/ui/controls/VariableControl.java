@@ -15,6 +15,7 @@ public class VariableControl extends Control {
 
     @Override
     public @NotNull Component renderValue() {
-        return Component.text(variable.get() != null ? variable.get().toString() : "null");
+        Object value = variable.get();
+        return value instanceof Component component ? component : Component.text(String.valueOf(value));
     }
 }

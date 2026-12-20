@@ -11,6 +11,8 @@ import com.tenbitmelon.machinelearningplayer.environment.Observation;
 import com.tenbitmelon.machinelearningplayer.models.EvaluationManager;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TextComponent;
+import net.kyori.adventure.text.format.TextColor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.DisconnectionDetails;
@@ -44,22 +46,25 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
+import static com.tenbitmelon.machinelearningplayer.util.Utils.formatFloatArray;
+import static com.tenbitmelon.machinelearningplayer.util.Utils.formatHeightArray;
 
 public class Agent extends ServerPlayer {
 
     public static int agentCount = 0;
     public final EntityPlayerActionPack actionPack = new EntityPlayerActionPack(this);
     final ControlsWindow debugWindow = Debugger.isEnabled() ? new ControlsWindow() : null;
-    final TextControl infoDisplayControl = new TextControl("Latest Info: ");
     private final HashMap<String, TextControl> observationSectionControls = new HashMap<>();
+    private final TextColor nameColor = nameColor(agentCount++);
     private boolean ready = false;
     private float damageBlockedThisTick;
+    private String evaluationAlias;
 
     public Agent(MinecraftServer server, ServerLevel level, GameProfile gameProfile, ClientInformation clientInformation) {
         super(server, level, gameProfile, clientInformation);
 
         if (debugWindow != null) {
-            debugWindow.addText("Agent: " + this.getName().getString());
+            debugWindow.addControl(new VariableControl(Component.text("Agent"), this::displayLabel));
             debugWindow.addControl(new VariableControl(Component.text("Ready"), () -> ready));
             debugWindow.addControl(new VariableControl(Component.text("Sneaking"), () -> actionPack.sneaking ? "Yes" : "No"));
             debugWindow.addControl(new VariableControl(Component.text("Sprinting"), () -> actionPack.sprinting ? "Yes" : "No"));
@@ -68,18 +73,20 @@ public class Agent extends ServerPlayer {
             debugWindow.addControl(new VariableControl(Component.text("Jumping"), () -> actionPack.hasAction(EntityPlayerActionPack.ActionType.JUMP) ? "Yes" : "No"));
             debugWindow.addControl(new VariableControl(Component.text("P Jump"), () -> this.jumping ? "Yes" : "No"));
             debugWindow.addControl(new TextControl(""));
-            debugWindow.addControl(new TextControl("Info Display:"));
-            debugWindow.addControl(infoDisplayControl);
         }
 
         this.persist = false;
     }
 
+    private static TextColor nameColor(int index) {
+        int rgb = 0x846d + index * 0x1d68a3;
+        return TextColor.color(128 + (rgb & 127), 128 + ((rgb >>> 7) & 127), 128 + ((rgb >>> 14) & 127));
+    }
+
     public static CompletableFuture<Agent> spawn(MinecraftServer server, Location location) {
         CompletableFuture<Agent> agentFuture = new CompletableFuture<>();
 
-        String username = UUID.randomUUID().toString().substring(0, 3) + agentCount++;
-        // String username = String.valueOf(agentCount++);
+        String username = UUID.randomUUID().toString().substring(0, 3) + agentCount;
         // -- Stolen from Carpet Mod: https://github.com/gnembon/fabric-carpet --
 
         ServerLevel worldIn = server.overworld();
@@ -112,6 +119,7 @@ public class Agent extends ServerPlayer {
         server.getPlayerList().placeNewPlayer(new FakeClientConnection(PacketFlow.SERVERBOUND, instance), instance, new CommonListenerCookie(current, 0, instance.clientInformation(), false));
         instance.snapTo(location.getX(), location.getY(), location.getZ(), 0.0f, 0.0f);
         instance.teleportTo(worldIn, location.getX(), location.getY(), location.getZ(), Set.of(), 0.0f, 0.0f, true);
+        instance.setEvaluationAlias(null);
         instance.setHealth(20.0F);
         instance.unsetRemoved();
         instance.getAttribute(Attributes.STEP_HEIGHT).setBaseValue(0.6F);
@@ -131,18 +139,24 @@ public class Agent extends ServerPlayer {
         return agentFuture;
     }
 
-    private static String formatObservationArray(float[] values) {
-        StringBuilder builder = new StringBuilder("[");
-        for (int i = 0; i < values.length; i++) {
-            if (i > 0) builder.append(", ");
-            builder.append(String.format("%.2f", values[i]));
-        }
-        return builder.append("]").toString();
+    public Component displayLabel() {
+        String suffix = evaluationAlias == null ? "" : " (" + evaluationAlias + ")";
+        return Component.text(getGameProfile().getName() + suffix, nameColor);
+    }
+
+    public void setEvaluationAlias(String alias) {
+        evaluationAlias = alias;
+        getBukkitEntity().displayName(displayLabel());
+        getBukkitEntity().playerListName(displayLabel());
     }
 
     private void addDisplayLine(String name, String value) {
-        observationSectionControls.computeIfAbsent(name, key -> {
-            TextControl textControl = new TextControl(key, value);
+        addDisplayLine(Component.text(name), Component.text(value));
+    }
+
+    private void addDisplayLine(TextComponent name, TextComponent value) {
+        observationSectionControls.computeIfAbsent(name.toString(), key -> {
+            TextControl textControl = new TextControl(name, value);
             debugWindow.addControl(textControl);
             return textControl;
         }).setValue(value);
@@ -151,41 +165,41 @@ public class Agent extends ServerPlayer {
     public void displayObservation(Observation observation) {
         if (debugWindow == null || !Debugger.isEnabled()) return;
 
-        addDisplayLine("Pitch", formatObservationArray(observation.pitch()));
-        addDisplayLine("Sprinting", formatObservationArray(observation.sprinting()));
-        addDisplayLine("Sneaking", formatObservationArray(observation.sneaking()));
-        addDisplayLine("On Ground", formatObservationArray(observation.onGround()));
-        addDisplayLine("Observed Health", formatObservationArray(observation.health()));
-        addDisplayLine("Invulnerability", formatObservationArray(observation.invulnerability()));
-        addDisplayLine("Velocity Vec", formatObservationArray(observation.velocityVec()));
-        addDisplayLine("Attack Cooldown", formatObservationArray(observation.attackCooldown()));
-        addDisplayLine("Use Duration", formatObservationArray(observation.useDuration()));
-        addDisplayLine("Opponent Vec", formatObservationArray(observation.opponentDirectionVec()));
-        addDisplayLine("Opponent Distance", formatObservationArray(observation.opponentDistance()));
-        addDisplayLine("Opponent Velocity Vec", formatObservationArray(observation.opponentVelocityVec()));
-        addDisplayLine("Opponent Look Direction Vec", formatObservationArray(observation.opponentLookDirectionVec()));
-        addDisplayLine("Opponent Slot", formatObservationArray(observation.opponentSlot()));
-        addDisplayLine("Opponent Sprinting", formatObservationArray(observation.opponentSprinting()));
-        addDisplayLine("Opponent Sneaking", formatObservationArray(observation.opponentSneaking()));
-        addDisplayLine("Opponent On Ground", formatObservationArray(observation.opponentOnGround()));
-        addDisplayLine("Opponent Invulnerability", formatObservationArray(observation.opponentInvulnerability()));
+        addDisplayLine("Pitch", formatFloatArray(observation.pitch()));
+        addDisplayLine("Sprinting", formatFloatArray(observation.sprinting()));
+        addDisplayLine("Sneaking", formatFloatArray(observation.sneaking()));
+        addDisplayLine("On Ground", formatFloatArray(observation.onGround()));
+        addDisplayLine("Observed Health", formatFloatArray(observation.health()));
+        addDisplayLine("Invulnerability", formatFloatArray(observation.invulnerability()));
+        addDisplayLine("Velocity Vec", formatFloatArray(observation.velocityVec()));
+        addDisplayLine("Attack Cooldown", formatFloatArray(observation.attackCooldown()));
+        addDisplayLine("Use Duration", formatFloatArray(observation.useDuration()));
         addDisplayLine("Health", this.getHealth() + "/" + this.getMaxHealth());
+        // addDisplayLine("Opp Vec", formatFloatArray(observation.opponentDirectionVec()));
+        // addDisplayLine("Opp Distance", formatFloatArray(observation.opponentDistance()));
+        // addDisplayLine("Opp Velocity", formatFloatArray(observation.opponentVelocityVec()));
+        // addDisplayLine("Opp Look Dir", formatFloatArray(observation.opponentLookDirectionVec()));
+        // addDisplayLine("Opp Slot", formatFloatArray(observation.opponentSlot()));
+        // addDisplayLine("Opp Sprinting", formatFloatArray(observation.opponentSprinting()));
+        // addDisplayLine("Opp Sneaking", formatFloatArray(observation.opponentSneaking()));
+        // addDisplayLine("Opp On Ground", formatFloatArray(observation.opponentOnGround()));
+        // addDisplayLine("Opp Invulnerabi", formatFloatArray(observation.opponentInvulnerability()));
 
         // todo make like image
         float[] heightMap = observation.localHeightMap();
+        addDisplayLine("Heightmap", "");
         for (int row = 0; row < 7; row++) {
-            addDisplayLine("Local Height Map Row " + row,
-                formatObservationArray(Arrays.copyOfRange(heightMap, row * 7, (row + 1) * 7)));
+            addDisplayLine(Component.text(row), formatHeightArray(Arrays.copyOfRange(heightMap, row * 7, (row + 1) * 7)));
         }
 
         Action previousAction = new Action(observation.previousAction(), 0);
-        addDisplayLine("Previous Forward Move", String.valueOf(previousAction.forwardMoveKey()));
-        addDisplayLine("Previous Strafe Move", String.valueOf(previousAction.strafeMoveKey()));
-        addDisplayLine("Previous Sprint/Sneak", String.valueOf(previousAction.sprintingSneaking()));
-        addDisplayLine("Previous Attack/Use", String.valueOf(previousAction.attackUseItem()));
-        addDisplayLine("Previous Jump", String.valueOf(previousAction.jumping()));
-        addDisplayLine("Previous Slot", String.valueOf(previousAction.slotChange()));
-        addDisplayLine("Previous Look Change (Yaw/Pitch)", formatObservationArray(new float[]{previousAction.lookChange().x, previousAction.lookChange().y}));
+        addDisplayLine("Prev Forward Move", String.valueOf(previousAction.forwardMoveKey()));
+        addDisplayLine("Prev Strafe Move", String.valueOf(previousAction.strafeMoveKey()));
+        addDisplayLine("Prev Sprint/Sneak", String.valueOf(previousAction.sprintingSneaking()));
+        addDisplayLine("Prev Attack/Use", String.valueOf(previousAction.attackUseItem()));
+        addDisplayLine("Prev Jump", String.valueOf(previousAction.jumping()));
+        addDisplayLine("Prev Slot", String.valueOf(previousAction.slotChange()));
+        addDisplayLine("Prev Look Change", formatFloatArray(new float[]{previousAction.lookChange().x, previousAction.lookChange().y}));
     }
 
     public boolean isReady() {

@@ -82,9 +82,9 @@ public class TrainingLogger implements AutoCloseable {
         writer.flush();
     }
 
-    void logHistoricalMatches(int learnerIteration, long opponentIteration, HistoricalMatchStats stats) throws IOException {
+    void logHistoricalMatches(String learnerModelIteration, String opponentModelIteration, HistoricalMatchStats stats) throws IOException {
         historicalWriter.write(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
-            + "," + learnerIteration + "," + opponentIteration + "," + stats.wins + "," + stats.losses
+            + "," + learnerModelIteration + "," + opponentModelIteration + "," + stats.wins + "," + stats.losses
             + "," + stats.draws + "," + stats.truncations + "," + stats.games() + "," + stats.matchScore());
         historicalWriter.newLine();
         historicalWriter.flush();

@@ -59,6 +59,7 @@ public final class HistoricalOpponentPool implements AutoCloseable {
                 throw new IllegalStateException("Cannot read opponent snapshot archive", e);
             }
         }
+        introducePending(1);
     }
 
     private static long snapshotIteration(Path path) {
@@ -71,6 +72,15 @@ public final class HistoricalOpponentPool implements AutoCloseable {
             || iteration % args.snapshotInterval != 0 || archive.contains(target)) return;
 
         archive.add(target);
+    }
+
+    public void introducePending(int iteration) {
+        for (HistoricalOpponent historicalOpponent : args.historicalOpponents) {
+            if (historicalOpponent.introductionIteration > iteration) continue;
+            if (archive.contains(historicalOpponent.target)) continue;
+
+            archive.add(historicalOpponent.target);
+        }
     }
 
     public void resetPair(int pair) {
@@ -123,9 +133,12 @@ public final class HistoricalOpponentPool implements AutoCloseable {
     }
 
     public void logResults(TrainingLogger logger, int learnerIteration) throws IOException {
+        String thisModel = args.experimentId + "@" + learnerIteration;
         for (Map.Entry<Path, HistoricalMatchStats> entry : snapshotOutcomes.entrySet()) {
-            logger.logHistoricalMatches(learnerIteration, snapshotIteration(entry.getKey()), entry.getValue());
+            String thatModel = entry.getKey().getParent().getParent().getFileName().toString() + "@" + snapshotIteration(entry.getKey());
+            logger.logHistoricalMatches(thisModel, thatModel, entry.getValue());
         }
+        snapshotOutcomes.clear();
     }
 
     public void apply(Tensor observations, Tensor serverObservations, MinecraftRL.LSTMState previousState, Tensor done, MinecraftRL.ActionAndValue result) {
@@ -156,5 +169,21 @@ public final class HistoricalOpponentPool implements AutoCloseable {
     @Override
     public void close() {
         for (MinecraftRL opponent : opponents) if (opponent != null) opponent.close();
+    }
+
+    public record HistoricalOpponent(Path target, int introductionIteration) {
+        public HistoricalOpponent(Map<Object, Object> map) {
+            this(
+                Path.of((String) map.get("target")),
+                (Integer) map.getOrDefault("introductionIteration", 1)
+            );
+        }
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> map = new HashMap<>();
+            map.put("target", target.toString());
+            map.put("introductionIteration", introductionIteration);
+            return map;
+        }
     }
 }

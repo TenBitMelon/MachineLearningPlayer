@@ -4,6 +4,7 @@ import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.MachineLearningPlayer;
 import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.debugger.LeakLogger;
+import com.tenbitmelon.machinelearningplayer.debugger.ui.ControlsWindow;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.BooleanControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.ButtonControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.CounterControl;
@@ -216,14 +217,6 @@ public class TrainingManager {
         Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Iteration"), () -> iteration));
         Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Step"), () -> step));
         Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("TPS"), () -> String.format("%.2f", Bukkit.getServer().getTPS()[0])));
-        Debugger.mainDebugWindow.addText("");
-        Debugger.mainDebugWindow.addText("Arguments:");
-        // args
-        Debugger.mainDebugWindow.addControl(new CounterControl(Component.text("Num Steps"), () -> args.numSteps, (value) -> args.numSteps = value));
-        Debugger.mainDebugWindow.addControl(new CounterControl(Component.text("Num Iterations"), () -> args.numIterations, (value) -> args.numIterations = value));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Num Envs"), () -> args.numEnvs));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Batch Size"), () -> args.batchSize));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Num Mini Batch"), () -> args.numMinibatches));
 
         CUDAAllocator allocator = torch_cuda.getAllocator();
         DeviceStats deviceStats = torch_cuda.getAllocator().getDeviceStats(device.index());
@@ -1347,6 +1340,7 @@ public class TrainingManager {
             Path savePath = model.saveCheckpoint(completedIteration);
             historicalOpponents.capture(savePath, completedIteration);
         }
+        historicalOpponents.introducePending(iteration + 1);
 
         if (iteration % 500 == 0) {
             LOGGER.info("Cleaning up native memory...");

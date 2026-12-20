@@ -20,7 +20,6 @@ import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
-import java.util.Iterator;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
 
@@ -86,16 +85,19 @@ public class ControlsWindow extends UIElement {
 
         ArrayList<Component> rows = new ArrayList<>();
         int lineWidth = 0;
+        int totalLines = 0;
         for (int i = 0; i < controls.size(); i++) {
             Component row = controls.get(i).renderRow(labels.get(i), values.get(i), valueColumn);
             rows.add(row);
             lineWidth = Math.max(lineWidth, Utils.componentWidth(row));
+            totalLines += Utils.componentLines(row).size();
         }
 
         TextComponent.Builder builder = Component.text();
         for (int i = 0; i < controls.size(); i++) {
             Component row = rows.get(i);
-            controls.get(i).placeInteractions(row, lineWidth, controls.size() - i, position, direction);
+            controls.get(i).placeInteractions(row, lineWidth, totalLines, position, direction);
+            totalLines -= Utils.componentLines(row).size();
             if (i > 0) builder.appendNewline();
             builder.append(row);
         }

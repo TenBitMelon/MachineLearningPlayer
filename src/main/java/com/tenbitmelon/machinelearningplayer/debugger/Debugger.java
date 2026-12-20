@@ -8,6 +8,7 @@ import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableContro
 import com.tenbitmelon.machinelearningplayer.models.EvaluationManager;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import com.tenbitmelon.machinelearningplayer.util.Utils;
+import io.papermc.paper.adventure.providers.ClickCallbackProviderImpl;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -22,8 +23,10 @@ import org.bukkit.util.RayTraceResult;
 import org.joml.Vector3d;
 import org.slf4j.event.Level;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.*;
@@ -38,8 +41,7 @@ public class Debugger {
 
     static {
         mainDebugWindow = new ControlsWindow();
-        mainDebugWindow.addText("ML Player Debugger");
-        mainDebugWindow.addText("Author: TenBitMelon");
+        mainDebugWindow.addText("ML Player Debugger", "Author: TenBitMelon");
         mainDebugWindow.addText(" ");
         mainDebugWindow.addControl(new ButtonControl(Component.text("Start New Spark"), () -> Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "spark profiler stop")));
         mainDebugWindow.addText(" ");
@@ -110,6 +112,17 @@ public class Debugger {
         elements.clear();
         AWAITING_ANCHOR.clear();
         DRAGGED_ELEMENTS.clear();
+
+        ClickCallbackProviderImpl.CallbackManager callbackManager = ClickCallbackProviderImpl.CALLBACK_MANAGER;
+
+        try {
+            Field callbacksField = callbackManager.getClass().getDeclaredField("callbacks");
+            callbacksField.setAccessible(true);
+            Map<?, ?> callbacksMap = (Map<?, ?>) callbacksField.get(callbackManager);
+            callbacksMap.clear();
+        } catch (NoSuchFieldException | IllegalAccessException e) {
+            throw new RuntimeException(e);
+        }
     }
 
     public static void update() {

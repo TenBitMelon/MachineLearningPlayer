@@ -1,385 +1,541 @@
 package com.tenbitmelon.machinelearningplayer.models;
 
+import com.tenbitmelon.machinelearningplayer.EvaluationConfig;
 import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.BooleanControl;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.ButtonControl;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.TextControl;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
-import com.tenbitmelon.machinelearningplayer.environment.Action;
-import com.tenbitmelon.machinelearningplayer.environment.MinecraftEnvironment;
-import com.tenbitmelon.machinelearningplayer.environment.Observation;
-import com.tenbitmelon.machinelearningplayer.environment.StepResult;
+import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.*;
+import com.tenbitmelon.machinelearningplayer.environment.*;
 import net.kyori.adventure.text.Component;
-import net.minecraft.world.InteractionHand;
+import net.kyori.adventure.text.format.NamedTextColor;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.phys.Vec3;
-import org.bukkit.Bukkit;
-import org.bukkit.Location;
-import org.bukkit.Material;
-import org.bukkit.craftbukkit.CraftWorld;
+import org.bukkit.*;
 import org.bukkit.craftbukkit.entity.CraftEntity;
-import org.bukkit.craftbukkit.inventory.CraftItemStack;
 import org.bukkit.entity.EntityType;
-import org.bukkit.inventory.ItemStack;
 import org.bytedeco.javacpp.PointerScope;
-import org.bytedeco.pytorch.AutogradState;
-import org.bytedeco.pytorch.Device;
-import org.bytedeco.pytorch.Tensor;
-import org.bytedeco.pytorch.TensorOptions;
+import org.bytedeco.pytorch.*;
 import org.bytedeco.pytorch.global.torch;
 
-import java.util.Set;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.*;
-import static com.tenbitmelon.machinelearningplayer.environment.MinecraftEnvironment.getRandomPointInCircle;
 
-public class EvaluationManager {
+public final class EvaluationManager {
 
-    static public boolean runEvaluation = false;
-    static public boolean sprint = false;
+    public static final EvaluationCatalog catalog = new EvaluationCatalog(Path.of("training"));
+    private static final Map<String, Loaded> loaded = new LinkedHashMap<>();
+    public static boolean runEvaluation;
+    public static boolean sprint;
     public static Device device;
-    static ExperimentConfig args = new ExperimentConfig();
-    //
-    static MinecraftEnvironment environment;
-    static MinecraftRL model;
-    static MinecraftRL.LSTMState nextLstmState;
-    static Observation resetResult;
-    static String logText = "";
-    /** Shape: [numEnvs, Observation.OBSERVATION_SPACE_SIZE] */
-    private static Tensor nextObs;
-    /** Shape: [numEnvs] */
-    private static Tensor nextDone;
-    private static boolean needsPostTickStep = false;
+    private static MinecraftEnvironment environment, opponentEnvironment;
+    private static Participant first, second;
+    private static LivingEntity dummy;
+    private static boolean pending;
+    private static boolean initialized;
+    private static boolean pauseAfterStep;
+    private static int completed;
+    private static int episodeLimit;
+    private static int stepLimit;
+    private static String status = "Load a checkpoint with /ml load";
+    private static Component lastSummary = Component.text("No evaluation match selected.");
+    private static Loaded soloSelection;
 
-    // Basic evaluation metrics
-    private static int currentStep = 0;
-    private static double episodeReturn = 0.0;
-    private static int episodeLength = 0;
-    private static int totalEpisodes = 0;
-    private static double averageReturn = 0.0;
-    private static double averageEpisodeLength = 0.0;
-    private static double bestReturn = Double.NEGATIVE_INFINITY;
-    private static double worstReturn = Double.POSITIVE_INFINITY;
-    private static double lastEpisodeReturn = 0.0;
-    private static int lastEpisodeLength = 0;
-    private static String lastEpisodeOutcome = "n/a";
-    private static int wins = 0;
-    private static int losses = 0;
-    private static int draws = 0;
-    private static int truncations = 0;
-    private static float episodeDamageTaken = 0.0f;
-    private static float episodeDamageDealt = 0.0f;
-    private static float lastEpisodeDamageTaken = 0.0f;
-    private static float lastEpisodeDamageDealt = 0.0f;
-    private static double lastDistanceToTarget = 0.0;
-    private static long evaluationStartTime = System.currentTimeMillis();
+    private static EvaluationConfig args;
+    private static Path output = Path.of("evaluations");
+    private static int matchIndex;
+
+    public static void setupAutomatic(String id) throws IOException {
+        output = Path.of("evaluations", id);
+        args = EvaluationConfig.fromFile(output.resolve("args.yaml"));
+
+        setup();
+
+        for (var match : args.matches) {
+            for (var model : List.of(match.first, match.second)) {
+                if (!loaded.containsKey(model.alias()))
+                    load(model.alias(), model.experimentId, model.checkpoint);
+            }
+        }
+    }
 
     public static void setup() {
-        setup(TrainingManager.args);
+        setup(new ExperimentConfig());
     }
 
-    public static void setup(ExperimentConfig sourceConfig) {
+    public static void setup(ExperimentConfig source) {
+        if (environment != null) return;
+        if (CURRENT_MODE == Mode.TRAINING) throw new IllegalStateException("Restart the server to change modes.");
+
         device = new Device("cuda:0");
 
-        // Use single environment for evaluation
-        args = sourceConfig.copyWithNumEnvs(1);
+        environment = new MinecraftEnvironment(source);
+        opponentEnvironment = new MinecraftEnvironment(source);
 
-        LivingEntity armorStand = (LivingEntity) ((CraftEntity) WORLD.spawnEntity(new Location(WORLD, 16.0, 8.0, 16.0), EntityType.ARMOR_STAND)).getHandle();
-        armorStand.setInvulnerable(true);
-        environment = new MinecraftEnvironment(args);
-        environment.setTarget(armorStand);
-        model = new MinecraftRL(args, device);
-        model.loadCheckpoint(args.startingCheckpoint);
-        model.to(device, false);
-        resetEvaluationMetrics();
+        dummy = (LivingEntity) ((CraftEntity) WORLD.spawnEntity(new Location(WORLD,
+            environment.centerPosition.x, 12, environment.centerPosition.z), EntityType.ARMOR_STAND)).getHandle();
+        dummy.setInvulnerable(true);
+        environment.setTarget(dummy);
+        opponentEnvironment.setTarget(dummy);
 
-        TensorOptions deviceTensorOptions = new TensorOptions(device);
-        nextDone = torch.zeros(new long[]{args.numEnvs}, deviceTensorOptions);
-        nextLstmState = new MinecraftRL.LSTMState(
-            torch.zeros(new long[]{model.getLSTMLayers(), args.numEnvs, model.getLSTMHiddenSize()}, deviceTensorOptions),
-            torch.zeros(new long[]{model.getLSTMLayers(), args.numEnvs, model.getLSTMHiddenSize()}, deviceTensorOptions));
+        if (environment.isReady()) environment.reset();
+        if (opponentEnvironment.isReady()) opponentEnvironment.reset();
 
-        // Add evaluation-specific debug controls
         Debugger.mainDebugWindow.addControl(new TextControl("Evaluation Manager", "--------------------------------"));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Status"), () -> logText));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Env. Ready"), () -> environment.isReady()));
-        Debugger.mainDebugWindow.addControl(new BooleanControl(Component.text("Run Evaluation"), () -> runEvaluation, (value) -> runEvaluation = value));
-        Debugger.mainDebugWindow.addControl(new ButtonControl(Component.text("Run Step"), () -> {
-            runEvaluation = true;
-            evaluationStep();
-            runEvaluation = false;
+        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Evaluation"), () -> status));
+        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Loaded checkpoints"), EvaluationManager::loadedModels));
+        Debugger.mainDebugWindow.addControl(new BooleanControl(Component.text("Run Evaluation"), () -> runEvaluation, v -> {
+            try {
+                setRunning(v);
+            } catch (IllegalStateException e) {
+                status = e.getMessage();
+            }
         }));
-        Debugger.mainDebugWindow.addControl(new BooleanControl(Component.text("Sprint"), () -> sprint, (value) -> sprint = value));
-        Debugger.mainDebugWindow.addControl(new TextControl(""));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Current Step"), () -> currentStep));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Episode Length"), () -> episodeLength));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Episode Return"), () -> String.format("%.2f", episodeReturn)));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Total Episodes"), () -> totalEpisodes));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Avg Return"), () -> String.format("%.2f", averageReturn)));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Avg Length"), () -> String.format("%.2f", averageEpisodeLength)));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Best Return"), () -> totalEpisodes > 0 ? String.format("%.2f", bestReturn) : "n/a"));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Worst Return"), () -> totalEpisodes > 0 ? String.format("%.2f", worstReturn) : "n/a"));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Last Outcome"), () -> lastEpisodeOutcome));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("W/L/D/T"), () -> wins + "/" + losses + "/" + draws + "/" + truncations));
-        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Last Damage"), () -> String.format("deal %.2f / take %.2f", lastEpisodeDamageDealt, lastEpisodeDamageTaken)));
-
-        // DeviceStats deviceStats = torch.cuda_device_count() > 0 ?
-        //     new DeviceStats() : null;
-
-        System.out.println("torch.cuda_is_available() = " + torch.cuda_is_available());
-        System.out.println("torch.cuda_device_count() = " + torch.cuda_device_count());
-        System.out.println("torch.hasCUDA() = " + torch.hasCUDA());
+        Debugger.mainDebugWindow.addControl(new BooleanControl(Component.text("Sprint"), () -> sprint, EvaluationManager::setSprint));
+        Debugger.mainDebugWindow.addControl(new ButtonControl(Component.text("Run Step"), () -> {
+            try {
+                setRunning(true);
+                pauseAfterStep = true;
+            } catch (IllegalStateException e) {
+                status = e.getMessage();
+            }
+        }));
+        Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Results"), EvaluationManager::getDetailedEvaluationSummary));
     }
 
-    public static void shutdown() {
-        // Cleanup resources if needed
-        if (nextObs != null) {
-            nextObs.close();
-        }
-        if (nextDone != null) {
-            nextDone.close();
-        }
-        if (nextLstmState != null) {
-            nextLstmState.close();
-        }
+    private static void requireSetup() {
+        if (CURRENT_MODE != Mode.EVALUATION || environment == null)
+            throw new IllegalStateException("Select /ml mode eval first.");
     }
 
-    public static void evaluationStep() {
-        if (CURRENT_MODE != Mode.EVALUATION) return;
-        if (!runEvaluation) return;
+    public static void load(String alias, String experiment, int checkpoint) {
+        requireSetup();
+        if (loaded.containsKey(alias)) throw new IllegalArgumentException("Alias already loaded. Unload it first.");
 
-        if (!environment.isReady()) {
-            Bukkit.broadcast(Component.text("Environment is not ready for evaluation."));
-            LOGGER.warn("Attempted to run evaluation step, but environment is not ready.");
-            runEvaluation = false;
+        Path path = catalog.checkpoint(experiment, checkpoint);
+        ExperimentConfig config = catalog.config(experiment);
+        config.startingCheckpoint = checkpoint;
+        MinecraftRL model = new MinecraftRL(config, device, false);
+
+        try {
+            model.loadCheckpoint(path);
+            model.to(device, false);
+            model.eval();
+            loaded.put(alias, new Loaded(new EvaluationLogger.Competitor(alias, experiment, checkpoint), config, model));
+        } catch (RuntimeException e) {
+            model.close();
+            throw e;
+        }
+
+        status = "Loaded " + experiment + "/" + checkpoint;
+    }
+
+    public static Set<String> loadedAliases() {
+        return Set.copyOf(loaded.keySet());
+    }
+
+    public static Component loadedModels() {
+        if (loaded.isEmpty()) return Component.text("No checkpoints loaded.");
+        var result = Component.text();
+        for (Loaded model : loaded.values()) {
+            if (!result.children().isEmpty()) result.appendNewline();
+            boolean assigned = false;
+            if (soloSelection == model || (first != null && first.loaded == model)) {
+                result.append(environment.agent.displayLabel());
+                assigned = true;
+            }
+            if (second != null && second.loaded == model) {
+                if (assigned) result.append(Component.text(" & "));
+                result.append(opponentEnvironment.agent.displayLabel());
+                assigned = true;
+            }
+            var id = model.identity();
+            if (!assigned) result.append(Component.text(id.alias(), NamedTextColor.GRAY));
+            result.append(Component.text(" = " + id.experiment() + "/" + id.checkpoint()));
+        }
+        return result.build();
+    }
+
+    public static void unload(String alias) {
+        Loaded model = loaded.get(alias);
+        if (model == null) return;
+        if (soloSelection == model || (first != null && first.loaded == model) || (second != null && second.loaded == model))
+            stop();
+        loaded.remove(alias);
+        model.model().close();
+    }
+
+    public static void startMatch(String alias, String opponent, int episodes) throws IOException {
+        startMatch(alias, opponent, episodes, null);
+    }
+
+    public static void startMatch(String alias, String opponent, int episodes, LivingEntity target) throws IOException {
+        requireSetup();
+        Loaded a = loaded.get(alias);
+        Loaded b = opponent == null ? null : loaded.get(opponent);
+
+        if (a == null || (opponent != null && b == null))
+            throw new IllegalStateException("Alias or opponent not loaded.");
+
+        if (!environment.isReady() || !opponentEnvironment.isReady())
+            throw new IllegalStateException("Evaluation agents are still spawning. Try again shortly.");
+
+        if (episodes < 1) throw new IllegalArgumentException("Episode count must be positive.");
+
+        if (b == null && target == null) {
+            stop();
+            soloSelection = a;
+            episodeLimit = episodes;
+            completed = 0;
+            environment.agent.setEvaluationAlias(alias);
+            status = "Select a solo opponent by sneak-right-clicking it.";
             return;
         }
 
-        if (resetResult == null) {
-            LOGGER.info("Initial environment reset for evaluation...");
-            environment.reset();
-            resetResult = environment.getObservation();
-            Tensor tensor = VectorStepResult.createObservationTensor(new Observation[]{resetResult});
-            nextObs = tensor.to(device, torch.ScalarType.Float);
-            tensor.close();
-            evaluationStartTime = System.currentTimeMillis();
-        }
+        if (b == null && (target.isRemoved() || target.getHealth() <= 0))
+            throw new IllegalArgumentException("Select a living opponent that is still present in the world.");
 
-        if (sprint) {
-            Bukkit.getServerTickManager().requestGameToSprint(200);
-        } else {
-            Bukkit.getServerTickManager().stopSprinting();
-        }
+        stop();
+
+        episodeLimit = episodes;
+        completed = 0;
+        stepLimit = b == null ? a.config().maxEnvironmentSteps : Math.min(a.config().maxEnvironmentSteps, b.config().maxEnvironmentSteps);
+        if (stepLimit < 1) throw new IllegalArgumentException("Saved episode step limit must be positive.");
+
+        environment.configureEvaluation(a.config());
+        if (b != null) opponentEnvironment.configureEvaluation(b.config());
+
+        environment.agent.getBukkitEntity().setGameMode(GameMode.SURVIVAL);
+        opponentEnvironment.agent.getBukkitEntity().setGameMode(b == null ? GameMode.SPECTATOR : GameMode.SURVIVAL);
+
+        environment.setTarget(b == null ? target : opponentEnvironment.agent);
+        if (b != null && environment.agent != null) opponentEnvironment.setTarget(environment.agent);
+
+        String id = UUID.randomUUID().toString();
+        EvaluationLogger.Competitor other = b == null
+            ? new EvaluationLogger.Competitor("entity:" + target.getUUID() + ":" + target.getName().getString(), "", -1)
+            : b.identity();
 
         try {
-            runEvaluationStep();
-        } catch (Exception e) {
-            LOGGER.error("Exception during evaluation step: {}", e.getMessage());
-            e.printStackTrace();
-            runEvaluation = false;
+            first = new Participant(a, environment, new EvaluationLogger(output, id, "first", a.identity(), other, stepLimit, a.config()));
+            if (b != null)
+                second = new Participant(b, opponentEnvironment, new EvaluationLogger(output, id, "second", b.identity(), a.identity(), stepLimit, b.config()));
+        } catch (IOException | RuntimeException e) {
+            stop();
+            throw e;
         }
+
+        environment.agent.setEvaluationAlias(alias);
+        if (b != null) opponentEnvironment.agent.setEvaluationAlias(opponent);
+        status = "Match " + id;
     }
 
-    private static void runEvaluationStep() {
-        if (!needsPostTickStep) {
-            // Get action from model (inference mode)
-            if (Debugger.isEnabled()) logText = "Getting action for evaluation...";
+    public static void setTarget(LivingEntity target) throws IOException {
+        requireSetup();
 
-            PointerScope scope = new PointerScope();
-            try {
-                AutogradState.get_tls_state().set_grad_mode(false); // with torch.no_grad():
+        if ((first == null && soloSelection == null) || second != null)
+            throw new IllegalStateException("Select /ml solo <model> before setting a target.");
 
-                MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, null, nextLstmState, nextDone);
-                nextLstmState.copy_(actionResult.lstmState());
+        if (pending) throw new IllegalStateException("Pause after a full step before changing targets.");
 
-                Tensor actionTensor = actionResult.action().cpu();
+        if (target == environment.agent || target == opponentEnvironment.agent)
+            throw new IllegalArgumentException("Select an external living entity.");
 
-                // Step environment
-                if (Debugger.isEnabled()) logText = "Stepping environment...";
-                float[] actionArray = new float[args.numEnvs * Action.ACTION_SPACE_SIZE];
-                actionTensor.data_ptr_float().get(actionArray);
-                environment.preTickStep(new Action(actionArray, 0));
-                actionTensor.close();
-                actionResult.close();
+        String alias = (soloSelection != null ? soloSelection : first.loaded).identity().alias();
+        int remaining = Math.max(1, episodeLimit - completed);
 
-                needsPostTickStep = true;
-            } finally {
-                scope.close();
+        startMatch(alias, null, remaining, target);
+    }
+
+    public static void setRunning(boolean value) {
+        if (value && first == null && !hasScheduledMatch())
+            throw new IllegalStateException("Select a match with /ml match or /ml solo first.");
+
+        if (value) pauseAfterStep = false;
+        runEvaluation = value;
+
+        if (!value) Bukkit.getServerTickManager().stopSprinting();
+    }
+
+    private static boolean hasScheduledMatch() {
+        return args != null && matchIndex < args.matches.size();
+    }
+
+    public static void setSprint(boolean value) {
+        sprint = value;
+        if (!value) Bukkit.getServerTickManager().stopSprinting();
+    }
+
+    public static void evaluationStep() {
+        if (CURRENT_MODE != Mode.EVALUATION || !runEvaluation) return;
+
+        try {
+            if (!environment.isReady() || ((args != null || second != null) && !opponentEnvironment.isReady())) {
+                status = "Waiting for evaluation agents";
+                Bukkit.getServerTickManager().stopSprinting();
+                return;
             }
-        } else {
-            // Process environment step results
-            if (Debugger.isEnabled()) logText = "Processing step results...";
+            if (first == null) {
+                if (!hasScheduledMatch()) {
+                    setRunning(false);
+                    return;
+                }
+                var match = args.matches.get(matchIndex);
+                LOGGER.info("Evaluation match {}/{}: {} vs {}", matchIndex + 1, args.matches.size(),
+                    match.first.alias(), match.second.alias());
+                startMatch(match.first.alias(), match.second.alias(), match.episodes);
+                setRunning(true);
+            }
+            if (sprint || args != null) Bukkit.getServerTickManager().requestGameToSprint(200);
+            else Bukkit.getServerTickManager().stopSprinting();
 
-            PointerScope scope = new PointerScope();
-            try {
-                StepResult stepResult = environment.postTickStep();
-                Observation observation = stepResult.observation();
+            if (!initialized) resetEpisode();
 
-                if (stepResult.terminated()) {
-                    environment.reset();
-                    observation = environment.getObservation();
+            if (!pending) {
+                Action a = first.action();
+                Action b = second == null ? null : second.action();
 
-                    double minRadius = 1.0;
-                    double maxRadius = 1.0;
+                environment.preTickStep(a);
 
-                    if (CURRENT_MODE == Mode.TRAINING) {
-                        minRadius += 1.0 / 3000.0 * TrainingManager.iteration;
-                        maxRadius += 6.0 / 3000.0 * TrainingManager.iteration;
+                if (b != null) opponentEnvironment.preTickStep(b);
+                pending = true;
+            } else {
+                StepResult a = environment.postTickStep();
+                StepResult b = second == null ? null : opponentEnvironment.postTickStep();
+
+                first.record(a);
+                if (b != null) second.record(b);
+
+                pending = false;
+
+                if (pauseAfterStep) {
+                    pauseAfterStep = false;
+                    setRunning(false);
+                }
+
+                if (a.logicalOrTerminationAndTruncation() != 0 || (b != null && b.logicalOrTerminationAndTruncation() != 0) || first.length >= stepLimit) {
+                    first.finish(a);
+                    if (b != null) second.finish(b);
+
+                    completed++;
+                    lastSummary = matchSummary();
+
+                    if (completed >= episodeLimit) {
+                        finishMatch();
                     } else {
-                        minRadius = 3.0;
-                        maxRadius = 8.0;
+                        resetEpisode();
                     }
-
-                    double[] randomPointInCircle = getRandomPointInCircle(minRadius, maxRadius);
-                    Vec3 agentLocation = environment.centerPosition.add(randomPointInCircle[0], 0, randomPointInCircle[1]);
-
-
-                    environment.targetEntity.teleportTo(((CraftWorld) WORLD).getHandle(), agentLocation.x(), agentLocation.y(), agentLocation.z(), Set.of(), 0, 0, true);
-                    environment.targetEntity.snapTo(agentLocation.x(), agentLocation.y(), agentLocation.z(), 0, 0);
-
-                    if (environment.targetEntity instanceof Player player) {
-                        player.getInventory().setSelectedSlot(0);
-                        ItemStack itemStack = Material.WOODEN_SWORD.asItemType().createItemStack();
-                        player.setItemInHand(InteractionHand.MAIN_HAND, ((CraftItemStack) itemStack).handle);
-
-                        // if (player instanceof ServerPlayer serverPlayer) {
-                        //     serverPlayer.connection.send(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
-                        // }
-                    }
-                    environment.targetEntity.setHealth(environment.targetEntity.getMaxHealth());
                 }
-
-                // Update observations
-                if (nextObs != null) {
-                    nextObs.close();
-                }
-                nextObs = VectorStepResult.createObservationTensor(new Observation[]{observation}).to(device, torch.ScalarType.Float);
-                nextObs.retainReference();
-
-                // Update done flags
-                if (nextDone != null) {
-                    nextDone.close();
-                }
-                nextDone = Tensor.create(stepResult.logicalOrTerminationAndTruncation()).to(device, torch.ScalarType.Float);
-                nextDone.retainReference();
-
-                // Update metrics
-                updateEvaluationMetrics(stepResult);
-
-                currentStep++;
-            } finally {
-                scope.close();
-                needsPostTickStep = false;
             }
+        } catch (Exception e) {
+            LOGGER.error("Evaluation failed: {}", e);
+            e.printStackTrace();
+            if (args != null) Bukkit.shutdown();
+            stop();
+            status = "Evaluation failed: " + e.getMessage();
         }
     }
 
-    private static void updateEvaluationMetrics(StepResult stepResult) {
-        double reward = stepResult.reward();
-        int terminationOrTruncation = stepResult.logicalOrTerminationAndTruncation();
+    private static void finishMatch() throws IOException {
+        stop();
+        status = "Evaluation complete";
+        if (args == null) return;
+        matchIndex++;
+        if (hasScheduledMatch()) {
+            setRunning(true);
+            return;
+        }
+        Files.createFile(output.resolve("complete"));
+        Bukkit.shutdown();
+    }
 
-        // Add rewards to current episode
+    private static void resetEpisode() {
+        if (second != null) {
+            environment.setTarget(opponentEnvironment.agent);
+            opponentEnvironment.setTarget(environment.agent);
+        } else {
+            LivingEntity target = environment.targetEntity;
+            if (target.isRemoved()) throw new IllegalStateException("Solo opponent was removed. Select a new target.");
 
-        episodeReturn += reward;
-        episodeLength++;
-        episodeDamageTaken += stepResult.stats().damageTaken();
-        episodeDamageDealt += stepResult.stats().damageDealt();
-        lastDistanceToTarget = stepResult.stats().avgDistanceBetween() == null ? 0 : stepResult.stats().avgDistanceBetween();
-
-        // Check for episode completion
-        if (terminationOrTruncation > 0) {
-            totalEpisodes++;
-            averageReturn = (averageReturn * (totalEpisodes - 1) + episodeReturn) / totalEpisodes;
-            averageEpisodeLength = (averageEpisodeLength * (totalEpisodes - 1) + episodeLength) / totalEpisodes;
-            bestReturn = Math.max(bestReturn, episodeReturn);
-            worstReturn = Math.min(worstReturn, episodeReturn);
-            lastEpisodeReturn = episodeReturn;
-            lastEpisodeLength = episodeLength;
-            lastEpisodeDamageTaken = episodeDamageTaken;
-            lastEpisodeDamageDealt = episodeDamageDealt;
-
-            if (stepResult.terminated()) {
-                if (stepResult.myHealth() > 0 && stepResult.targetHealth() <= 0) {
-                    wins++;
-                    lastEpisodeOutcome = "Win";
-                }
-                if (stepResult.myHealth() <= 0 && stepResult.targetHealth() > 0) {
-                    losses++;
-                    lastEpisodeOutcome = "Loss";
-                }
-                if (stepResult.myHealth() <= 0 && stepResult.targetHealth() <= 0) {
-                    draws++;
-                    lastEpisodeOutcome = "Draw";
-                }
+            target.setHealth(target.getMaxHealth());
+            target.invulnerableTime = 0;
+            if (target == dummy) {
+                target.getBukkitEntity().teleport(new Location(WORLD, environment.centerPosition.x, 12, environment.centerPosition.z));
             }
-            if (stepResult.truncated()) {
-                truncations++;
-            }
+        }
 
-            LOGGER.info("Episode {} completed: outcome={}, return={}, length={}, avgReturn={}, avgLength={}, W/L/D/T={}/{}/{}/{}",
-                totalEpisodes, lastEpisodeOutcome, episodeReturn, episodeLength, averageReturn, averageEpisodeLength, wins, losses, draws, truncations);
+        environment.reset();
+        if (second != null) opponentEnvironment.reset();
+        first.reset();
+        if (second != null) second.reset();
 
-            episodeReturn = 0.0;
-            episodeLength = 0;
-            episodeDamageTaken = 0.0f;
-            episodeDamageDealt = 0.0f;
+        initialized = true;
+        pending = false;
+
+        status = "Episodes " + completed + "/" + episodeLimit;
+    }
+
+    public static void resetEnvironments() {
+        if (first == null) {
+            lastSummary = Component.text("No evaluation match selected.");
+            return;
+        }
+
+        String alias = first.loaded.identity().alias();
+        String opponent = second == null ? null : second.loaded.identity().alias();
+
+        LivingEntity target = environment.targetEntity;
+        int episodes = episodeLimit;
+
+        try {
+            startMatch(alias, opponent, episodes, target);
+            if (environment.isReady() && (second == null || opponentEnvironment.isReady()))
+                resetEpisode();
+
+        } catch (IOException | RuntimeException e) {
+            stop();
+            status = "Could not reset evaluation: " + e.getMessage();
         }
     }
 
-    public static void resetEvaluationMetrics() {
-        currentStep = 0;
-        episodeReturn = 0.0;
-        episodeLength = 0;
-        totalEpisodes = 0;
-        averageReturn = 0.0;
-        averageEpisodeLength = 0.0;
-        bestReturn = Double.NEGATIVE_INFINITY;
-        worstReturn = Double.POSITIVE_INFINITY;
-        lastEpisodeReturn = 0.0;
-        lastEpisodeLength = 0;
-        lastEpisodeOutcome = "n/a";
-        wins = 0;
-        losses = 0;
-        draws = 0;
-        truncations = 0;
-        episodeDamageTaken = 0.0f;
-        episodeDamageDealt = 0.0f;
-        lastEpisodeDamageTaken = 0.0f;
-        lastEpisodeDamageDealt = 0.0f;
-        lastDistanceToTarget = 0.0;
-        evaluationStartTime = System.currentTimeMillis();
+    public static void stop() {
+        runEvaluation = false;
+        Bukkit.getServerTickManager().stopSprinting();
+
+        if (environment != null && environment.agent != null) environment.agent.actionPack.stopAll();
+        if (opponentEnvironment != null && opponentEnvironment.agent != null)
+            opponentEnvironment.agent.actionPack.stopAll();
+
+        if (first != null) {
+            lastSummary = matchSummary();
+            first.close();
+            first = null;
+        }
+        if (second != null) {
+            second.close();
+            second = null;
+        }
+
+        if (environment != null && environment.agent != null) environment.agent.setEvaluationAlias(null);
+        if (opponentEnvironment != null && opponentEnvironment.agent != null)
+            opponentEnvironment.agent.setEvaluationAlias(null);
+        soloSelection = null;
+        pending = false;
+        initialized = false;
+        pauseAfterStep = false;
+        status = "Evaluation stopped";
     }
 
+    public static void shutdown() {
+        if (environment == null) return;
 
-    public static String getDetailedEvaluationSummary() {
-        double elapsedMinutes = (System.currentTimeMillis() - evaluationStartTime) / (1000.0 * 60.0);
-        double stepsPerMinute = elapsedMinutes > 0 ? currentStep / elapsedMinutes : 0;
+        stop();
+        loaded.values().forEach(v -> v.model().close());
+        loaded.clear();
 
-        return String.format(
-            "Evaluation Summary:\nepisodes=%d avgReturn=%.2f avgLength=%.2f best=%.2f worst=%.2f last=%s(%.2f/%d) W/L/D/T=%d/%d/%d/%d steps=%d stepsPerMin=%.1f lastDamage=deal %.2f take %.2f lastDist=%.2f",
-            totalEpisodes,
-            averageReturn,
-            averageEpisodeLength,
-            totalEpisodes > 0 ? bestReturn : 0.0,
-            totalEpisodes > 0 ? worstReturn : 0.0,
-            lastEpisodeOutcome,
-            lastEpisodeReturn,
-            lastEpisodeLength,
-            wins,
-            losses,
-            draws,
-            truncations,
-            currentStep,
-            stepsPerMinute,
-            lastEpisodeDamageDealt,
-            lastEpisodeDamageTaken,
-            lastDistanceToTarget
-        );
+        if (dummy != null) dummy.getBukkitEntity().remove();
+        if (device != null) {
+            device.close();
+            device = null;
+        }
     }
 
-    public static MinecraftEnvironment getEnvironment() {
-        return environment;
+    private static Component matchSummary() {
+        Component a = first.env.agent.displayLabel();
+        Component b = second == null ? Component.text(first.logger.opponentAlias()) : second.env.agent.displayLabel();
+        var result = Component.text().append(a).append(Component.text(" vs ")).append(b)
+            .append(Component.text(": " + first.logger.statistics()));
+        if (second != null) result.appendNewline().append(b).append(Component.text(" vs ")).append(a)
+            .append(Component.text(": " + second.logger.statistics()));
+        return result.build();
+    }
+
+    public static Component getDetailedEvaluationSummary() {
+        if (soloSelection != null) return Component.text(status + " ").append(environment.agent.displayLabel());
+        return Component.text(status).appendNewline().append(first == null ? lastSummary : matchSummary());
+    }
+
+    public static MinecraftEnvironment getEnvironment() {return environment;}
+
+    private record Loaded(EvaluationLogger.Competitor identity, ExperimentConfig config, MinecraftRL model) {}
+
+    private static final class Participant implements AutoCloseable {
+        final Loaded loaded;
+        final MinecraftEnvironment env;
+        final EvaluationLogger logger;
+        MinecraftRL.LSTMState state;
+        LoggedStatistics stats = new LoggedStatistics();
+        int length;
+        double reward;
+
+        Participant(Loaded loaded, MinecraftEnvironment env, EvaluationLogger logger) {
+            this.loaded = loaded;
+            this.env = env;
+            this.logger = logger;
+        }
+
+        void reset() {
+            if (state != null) state.close();
+
+            try (TensorOptions options = new TensorOptions(device)) {
+                long[] shape = {loaded.model().getLSTMLayers(), 1, loaded.model().getLSTMHiddenSize()};
+                state = new MinecraftRL.LSTMState(torch.zeros(shape, options), torch.zeros(shape, options));
+            }
+
+            stats = new LoggedStatistics();
+            length = 0;
+            reward = 0;
+        }
+
+        Action action() {
+            try (NoGradGuard guard = new NoGradGuard(); PointerScope scope = new PointerScope()) {
+                Tensor obsCpu = VectorStepResult.createObservationTensor(new Observation[]{env.getObservation()});
+                Tensor obs = obsCpu.to(device, torch.ScalarType.Float);
+                TensorOptions options = new TensorOptions(device);
+                Tensor done = torch.zeros(new long[]{1}, options);
+                Tensor server = torch.zeros(new long[]{1, ServerObservation.SERVER_OBSERVATION_SPACE_SIZE}, options);
+
+                MinecraftRL.ActionAndValue result = loaded.model().getActionAndValue(obs, server, state, done);
+                Tensor action = result.action().cpu();
+
+                state.copy_(result.lstmState());
+                float[] values = new float[Action.ACTION_SPACE_SIZE];
+                action.data_ptr_float().get(values);
+
+                action.close();
+                result.close();
+                server.close();
+                done.close();
+                options.close();
+                obs.close();
+                obsCpu.close();
+
+                return new Action(values, 0);
+            }
+        }
+
+        void record(StepResult result) {
+            stats.add(result.stats());
+            reward += result.reward();
+            length++;
+        }
+
+        void finish(StepResult result) throws IOException {
+            logger.episode(reward, length, stats, result.outcome(), result.myHealth(), result.targetHealth());
+        }
+
+        @Override
+        public void close() {
+            if (state != null) {
+                state.close();
+                state = null;
+            }
+            try {
+                logger.close();
+            } catch (IOException e) {
+                LOGGER.error("Cannot close evaluation logs: {}", e.getMessage());
+            }
+        }
     }
 }

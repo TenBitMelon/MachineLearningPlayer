@@ -1,8 +1,10 @@
 package com.tenbitmelon.machinelearningplayer;
 
 import com.tenbitmelon.machinelearningplayer.agent.Agent;
+import com.tenbitmelon.machinelearningplayer.command.MachineLearningCommand;
 import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.debugger.Logger;
+import com.tenbitmelon.machinelearningplayer.environment.MinecraftEnvironment;
 import com.tenbitmelon.machinelearningplayer.models.EvaluationManager;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import io.papermc.paper.command.brigadier.Commands;
@@ -119,7 +121,28 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
         // Load experiment from file
         // -DexperimentId=%EXPERIMENT%
         String experimentId = System.getProperty("experimentId");
-        if (experimentId != null && !experimentId.isEmpty() && !experimentId.equals("null")) {
+        String evaluationId = System.getProperty("evaluationId");
+
+        if (evaluationId != null && !evaluationId.isEmpty()) {
+            Bukkit.getScheduler().runTaskLater(this, () -> {
+                try {
+                    CURRENT_MODE = Mode.EVALUATION;
+                    EvaluationManager.setupAutomatic(evaluationId);
+                } catch (Throwable failure) {
+                    LOGGER.error("Failed to start evaluation {}: {}", evaluationId, failure);
+                    failure.printStackTrace();
+                    Bukkit.shutdown();
+                    return;
+                }
+
+                new BukkitRunnable() {
+                    @Override
+                    public void run() {
+                        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "ml productionRun");
+                    }
+                }.runTaskLater(MachineLearningPlayer.PLUGIN, 100);
+            }, 10);
+        } else if (experimentId != null && !experimentId.isEmpty() && !experimentId.equals("null")) {
             LOGGER.info("Loading experiment from file: {}", experimentId);
             TrainingManager.args = ExperimentConfig.fromFile("training/" + experimentId + "/args.yaml");
 
@@ -252,14 +275,20 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
         if (event.getHand() != EquipmentSlot.HAND) return;
         Entity entity = event.getRightClicked();
         Player player = event.getPlayer();
+        if (!player.isSneaking()) return;
         if (CURRENT_MODE == MachineLearningPlayer.Mode.EVALUATION) {
             net.minecraft.world.entity.Entity handle = ((CraftEntity) entity).getHandle();
             if (!(handle instanceof LivingEntity)) {
                 player.sendPlainMessage("Target must be a living entity.");
                 return;
             }
-            EvaluationManager.getEnvironment().setTarget((LivingEntity) handle);
-            player.sendPlainMessage("Set evaluation target to " + handle.getName());
+            try {
+                EvaluationManager.setTarget((LivingEntity) handle);
+                Component name = handle instanceof Agent agent ? agent.displayLabel() : entity.name();
+                player.sendMessage(Component.text("Set evaluation target to ").append(name));
+            } catch (IOException | IllegalStateException | IllegalArgumentException e) {
+                player.sendMessage(Component.text(e.getMessage()));
+            }
         }
     }
 
