@@ -21,6 +21,7 @@ public final class HistoricalOpponentPool implements AutoCloseable {
     private final MinecraftRL[] opponents;
     private final int[] opponentSlots;
     private final Random random;
+    private double[] cumulativeWeights = new double[0];
 
     public HistoricalOpponentPool(ExperimentConfig args, Device device) {
         this(args, device, Path.of("training", args.experimentId, "model_files"));
@@ -65,6 +66,22 @@ public final class HistoricalOpponentPool implements AutoCloseable {
     private static long snapshotIteration(Path path) {
         String name = path.getFileName().toString();
         return Long.parseLong(name.substring(0, name.length() - 3));
+    }
+
+    static double[] weights(List<Path> snapshots) {
+        // Ranks training iteration meaning the same iterations gets the same weight.
+        long[] rounds = snapshots.stream().mapToLong(HistoricalOpponentPool::snapshotIteration)
+            .distinct().sorted().toArray();
+        double[] cumulative = new double[snapshots.size()];
+        double sum = 0;
+
+        for (int i = 0; i < snapshots.size(); i++) {
+            int rank = Arrays.binarySearch(rounds, snapshotIteration(snapshots.get(i)));
+            sum += Math.sqrt(rank + 1.0 / rounds.length);
+            cumulative[i] = sum;
+        }
+
+        return cumulative;
     }
 
     public void capture(Path target, int iteration) {
@@ -112,7 +129,10 @@ public final class HistoricalOpponentPool implements AutoCloseable {
 
         opponentSlots[pair] = 2 * pair + random.nextInt(2);
 
-        return random.nextInt(archive.size());
+        if (cumulativeWeights.length != archive.size()) cumulativeWeights = weights(archive);
+        double sample = random.nextDouble() * cumulativeWeights[cumulativeWeights.length - 1];
+        int index = Arrays.binarySearch(cumulativeWeights, sample);
+        return index >= 0 ? index : -index - 1;
     }
 
     public int[] learnerMask() {

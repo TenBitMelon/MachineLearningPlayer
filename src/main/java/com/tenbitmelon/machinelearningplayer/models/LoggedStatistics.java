@@ -1,98 +1,91 @@
 package com.tenbitmelon.machinelearningplayer.models;
 
+import java.util.Map;
+
 public final class LoggedStatistics {
-    private Float bowSelectedSteps = null;
-    private Float bowDrawingSteps = null;
-    private Float bowFullyDrawnSteps = null;
-    private Float shieldUsingSteps = null;
-    private Float damageDealt = null;
-    private Float damageTaken = null;
-    private Float damageBlocked = null;
-    private Float arrowsFired = null;
-    private Float arrowsHit = null;
+    private float bowSelectedSteps;
+    private float bowDrawingSteps;
+    private float bowFullyDrawnSteps;
+    private float shieldUsingSteps;
+    private float damageDealt;
+    private float damageTaken;
+    private float damageBlocked;
+    private float arrowsFired;
+    private float arrowsHit;
     private Float hpDiffOnTerminate = null;
     private int numHpDiffs = 0;
     private Float distanceBetween = null;
     private int numDistances = 0;
-
-    public LoggedStatistics() {}
+    private int shots;
+    private int hits;
+    private int swordHits;
+    private int switches;
+    private double shotDistance;
+    private double shotForce;
+    private double hitDistance;
+    private double hitForce;
+    private double swordDistance;
+    private float swordDamage;
+    private float bowDamage;
 
     public void add(LoggedStatistics stats) {
-        if (stats.bowSelectedSteps != null) addBowSelectedSteps(stats.bowSelectedSteps);
-        if (stats.bowDrawingSteps != null) addBowDrawingSteps(stats.bowDrawingSteps);
-        if (stats.bowFullyDrawnSteps != null) addBowFullyDrawnSteps(stats.bowFullyDrawnSteps);
-        if (stats.shieldUsingSteps != null) addShieldUsingSteps(stats.shieldUsingSteps);
-        if (stats.damageDealt != null) addDamageDealt(stats.damageDealt);
-        if (stats.damageTaken != null) addDamageTaken(stats.damageTaken);
-        if (stats.damageBlocked != null) addDamageBlocked(stats.damageBlocked);
-        if (stats.arrowsFired != null) addArrowsFired(stats.arrowsFired);
-        if (stats.arrowsHit != null) addArrowsHit(stats.arrowsHit);
+        shots += stats.shots;
+        hits += stats.hits;
+        swordHits += stats.swordHits;
+        switches += stats.switches;
+        shotDistance += stats.shotDistance;
+        shotForce += stats.shotForce;
+        hitDistance += stats.hitDistance;
+        hitForce += stats.hitForce;
+        swordDistance += stats.swordDistance;
+        swordDamage += stats.swordDamage;
+        bowDamage += stats.bowDamage;
+        bowSelectedSteps += stats.bowSelectedSteps;
+        bowDrawingSteps += stats.bowDrawingSteps;
+        bowFullyDrawnSteps += stats.bowFullyDrawnSteps;
+        shieldUsingSteps += stats.shieldUsingSteps;
+        damageDealt += stats.damageDealt;
+        damageTaken += stats.damageTaken;
+        damageBlocked += stats.damageBlocked;
+        arrowsFired += stats.arrowsFired;
+        arrowsHit += stats.arrowsHit;
         if (stats.hpDiffOnTerminate != null) addHpDiffOnTerminate(stats.hpDiffOnTerminate, stats.numHpDiffs);
         if (stats.distanceBetween != null) addDistanceBetween(stats.distanceBetween, stats.numDistances);
     }
 
-    public void addBowSelectedSteps(float number) {
-        if (bowSelectedSteps == null) bowSelectedSteps = 0f;
-        bowSelectedSteps += number;
-    }
-
     public void addBowSelectedSteps(boolean bool) {
-        addBowSelectedSteps(bool ? 1 : 0);
-    }
-
-    public void addBowDrawingSteps(float number) {
-        if (bowDrawingSteps == null) bowDrawingSteps = 0f;
-        bowDrawingSteps += number;
+        bowSelectedSteps += bool ? 1 : 0;
     }
 
     public void addBowDrawingSteps(boolean bool) {
-        addBowDrawingSteps(bool ? 1 : 0);
-    }
-
-    public void addBowFullyDrawnSteps(float number) {
-        if (bowFullyDrawnSteps == null) bowFullyDrawnSteps = 0f;
-        bowFullyDrawnSteps += number;
+        bowDrawingSteps += bool ? 1 : 0;
     }
 
     public void addBowFullyDrawnSteps(boolean bool) {
-        addBowFullyDrawnSteps(bool ? 1 : 0);
-    }
-
-    public void addShieldUsingSteps(float number) {
-        if (shieldUsingSteps == null) shieldUsingSteps = 0f;
-        shieldUsingSteps += number;
+        bowFullyDrawnSteps += bool ? 1 : 0;
     }
 
     public void addShieldUsingSteps(boolean bool) {
-        addShieldUsingSteps(bool ? 1 : 0);
+        shieldUsingSteps += bool ? 1 : 0;
     }
 
     public void addDamageDealt(float number) {
-        if (damageDealt == null) damageDealt = 0f;
         damageDealt += number;
     }
 
     public void addDamageTaken(float number) {
-        if (damageTaken == null) damageTaken = 0f;
         damageTaken += number;
     }
 
     public void addDamageBlocked(float number) {
-        if (damageBlocked == null) damageBlocked = 0f;
         damageBlocked += number;
     }
 
-    public void addArrowsFired(float number) {
-        if (arrowsFired == null) arrowsFired = 0f;
-        arrowsFired += number;
-    }
-
     public void addArrowsFired(boolean bool) {
-        addArrowsFired(bool ? 1 : 0);
+        arrowsFired += (bool ? 1 : 0);
     }
 
     public void addArrowsHit(float number) {
-        if (arrowsHit == null) arrowsHit = 0f;
         arrowsHit += number;
     }
 
@@ -120,26 +113,63 @@ public final class LoggedStatistics {
         numDistances += nums;
     }
 
-    public Float bowSelectedSteps() {return bowSelectedSteps;}
+    public void shot(float distance, float force) {
+        shots++;
+        shotDistance += distance;
+        shotForce += force;
+    }
 
-    public Float bowDrawingSteps() {return bowDrawingSteps;}
+    public void arrowHit(float releaseDistance, float force) {
+        hits++;
+        hitDistance += releaseDistance;
+        hitForce += force;
+    }
 
-    public Float bowFullyDrawnSteps() {return bowFullyDrawnSteps;}
+    public void swordHit(float distance, float damage) {
+        swordHits++;
+        swordDistance += distance;
+        swordDamage += damage;
+    }
 
-    public Float shieldUsingSteps() {return shieldUsingSteps;}
+    public void bowDamage(float damage) {bowDamage += damage;}
 
-    public Float damageDealt() {return damageDealt;}
+    public void switchedSlot() {switches++;}
 
-    public Float damageTaken() {return damageTaken;}
+    public float bowSelectedSteps() {return bowSelectedSteps;}
 
-    public Float damageBlocked() {return damageBlocked;}
+    public float bowDrawingSteps() {return bowDrawingSteps;}
 
-    public Float arrowsFired() {return arrowsFired;}
+    public float bowFullyDrawnSteps() {return bowFullyDrawnSteps;}
 
-    public Float arrowsHit() {return arrowsHit;}
+    public float shieldUsingSteps() {return shieldUsingSteps;}
+
+    public float damageDealt() {return damageDealt;}
+
+    public float damageTaken() {return damageTaken;}
+
+    public float damageBlocked() {return damageBlocked;}
+
+    public float arrowsFired() {return arrowsFired;}
+
+    public float arrowsHit() {return arrowsHit;}
 
     public Float avgHpDiffOnTerminate() {return hpDiffOnTerminate == null ? null : hpDiffOnTerminate / numHpDiffs;}
 
     public Float avgDistanceBetween() {return distanceBetween == null ? null : distanceBetween / numDistances;}
 
+    public float swordDamage() {return swordDamage;}
+
+    public float bowDamage() {return bowDamage;}
+
+    public void logWeapons(Map<String, Object> row) {
+        row.put("slot_switches", switches);
+        row.put("sword_hits", swordHits);
+        row.put("sword_damage_dealt", swordDamage);
+        row.put("bow_damage_dealt", bowDamage);
+        row.put("avg_sword_hit_distance", swordHits == 0 ? null : swordDistance / swordHits);
+        row.put("avg_arrow_release_distance", shots == 0 ? null : shotDistance / shots);
+        row.put("avg_arrow_draw_force", shots == 0 ? null : shotForce / shots);
+        row.put("avg_arrow_hit_release_distance", hits == 0 ? null : hitDistance / hits);
+        row.put("avg_arrow_hit_draw_force", hits == 0 ? null : hitForce / hits);
+    }
 }

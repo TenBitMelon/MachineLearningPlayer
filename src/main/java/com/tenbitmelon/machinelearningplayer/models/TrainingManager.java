@@ -35,6 +35,7 @@ public class TrainingManager {
     private static final Scalar SCALAR_1E_8 = new Scalar(1e-8);
     private static final Scalar SCALAR_0_5 = new Scalar(0.5);
     private static final Map<String, Object> logMap = new HashMap<>();
+    private static final EpisodeCounts episodes = new EpisodeCounts();
     static public boolean runTraining = false;
     static public boolean sprint = false;
     public static Device device;
@@ -44,7 +45,6 @@ public class TrainingManager {
     /** Shape: [numEnvs] */
     public static Tensor onesLikeNumEnvs;
     public static ExperimentConfig args = new ExperimentConfig();
-    public static Curriculum curriculum = new Curriculum();
     public static boolean quitOnFinish = false;
     static SyncedVectorEnvironment environment;
     static MinecraftRL model;
@@ -60,6 +60,7 @@ public class TrainingManager {
     static TrainingLogger trainingLogger;
     static LeakLogger leakLogger;
     static TensorVector modelParameters;
+    private static int[] learnerMask;
     // Pre computes:
     private static Scalar SCALAR_GAMMA = new Scalar(0.99f);
     private static Scalar SCALAR_GAMMA_GAE_LAMBDA = new Scalar(0.99f * 0.95f);
@@ -117,8 +118,7 @@ public class TrainingManager {
     private static Tensor actionEntropies;
     private static boolean runningInnerLoop = false;
     private static boolean needsPostTickStep = false;
-    private static int numTerminations = 0;
-    private static int numTruncations = 0;
+
     private static LoggedStatistics accumulatedStatistics = new LoggedStatistics();
     private static Tensor[] observationViews;
     private static Tensor[] serverObservationViews;
@@ -450,15 +450,10 @@ public class TrainingManager {
         }
 
         leakLogger.iterStart(iteration);
-        curriculum.update();
-        logMap.put("curriculum_bow_usage", curriculum.bowUsage());
-        logMap.put("curriculum_bow_bonus", (double) curriculum.holdingBonus(1) * args.rewards.slotCurriculum());
-        logMap.put("curriculum_sword_bonus", (double) curriculum.holdingBonus(0) * args.rewards.slotCurriculum());
-        logMap.put("curriculum_distance_factor", (double) Curriculum.proximityFade(iteration));
+        int progress = iteration + (args.startingCheckpoint == null ? 0 : args.startingCheckpoint);
+        logMap.put("curriculum_distance_factor", args.proximityFactor(progress));
 
-        // Reset iteration stats
-        numTerminations = 0;
-        numTruncations = 0;
+        episodes.reset();
         accumulatedStatistics = new LoggedStatistics();
         /*
         initial_lstm_state = (next_lstm_state[0].clone(), next_lstm_state[1].clone())
@@ -527,7 +522,7 @@ public class TrainingManager {
         Tensor actionEntropyStep = actionEntropyViews == null ? null : actionEntropyViews[step];
         MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextServerObs, nextLstmState, nextDone, null, rotationStdStep, actionEntropyStep);
         historicalOpponents.apply(nextObs, nextServerObs, nextLstmState, nextDone, actionResult);
-        int[] learnerMask = historicalOpponents.learnerMask();
+        learnerMask = historicalOpponents.learnerMask();
         try (Tensor mask = torch.tensor(learnerMask)) {
             learnerMaskViews[step].copy_(mask);
         }
@@ -562,11 +557,6 @@ public class TrainingManager {
         float[] actionArray = new float[args.numEnvs * Action.ACTION_SPACE_SIZE];
         actionResultAction.cpu().data_ptr_float().get(actionArray);
         actionResultAction.close();
-        for (int i = 0; i < args.numEnvs; i++) {
-            if (learnerMask[i] != 0) {
-                curriculum.recordSlot((int) actionArray[i * Action.ACTION_SPACE_SIZE + Action.OFFSET_SLOT_CHANGE]);
-            }
-        }
         environment.preTickStep(actionArray);
 
         actionResult.close();
@@ -591,9 +581,10 @@ public class TrainingManager {
         rewards[step] = torch.tensor(reward).to(device).view(-1)
         next_obs, next_done = torch.Tensor(next_obs).to(device), torch.Tensor(next_done).to(device)
          */
-        VectorStepResult stepResult = environment.postTickStep(model, nextLstmState, device);
+        VectorStepResult stepResult = environment.postTickStep(model, nextLstmState, device, learnerMask);
         for (int i = 0; i < args.numEnvs; i += 2) {
             if (stepResult.terminated()[i] || stepResult.truncated()[i]) {
+                episodes.record(learnerMask[i] == 0 || learnerMask[i + 1] == 0, stepResult.terminated()[i]);
                 historicalOpponents.applyResult(i / 2, stepResult.outcomes()[i]);
             }
         }
@@ -621,28 +612,8 @@ public class TrainingManager {
         nextValuePreReset = stepResult.nextValuePreReset();
         if (nextValuePreReset != null) nextValuePreReset.retainReference();
 
-        numTerminations += stepResult.numTerminations();
-        numTruncations += stepResult.numTruncations();
-
-        logMap.put("num_terminations", numTerminations);
-        logMap.put("num_truncations", numTruncations);
-
         accumulatedStatistics.add(stepResult.stats());
-
-        logMap.put("bow_selected_steps", accumulatedStatistics.bowSelectedSteps());
-        logMap.put("bow_drawing_steps", accumulatedStatistics.bowDrawingSteps());
-        logMap.put("bow_fully_drawn_steps", accumulatedStatistics.bowFullyDrawnSteps());
-        logMap.put("shield_using_steps", accumulatedStatistics.shieldUsingSteps());
-        logMap.put("damage_dealt", accumulatedStatistics.damageDealt());
-        logMap.put("damage_taken", accumulatedStatistics.damageTaken());
-        logMap.put("damage_blocked", accumulatedStatistics.damageBlocked());
-        logMap.put("arrows_fired", accumulatedStatistics.arrowsFired());
-        logMap.put("arrows_hit", accumulatedStatistics.arrowsHit());
-        logMap.put("avg_hp_diff_on_terminate", accumulatedStatistics.avgHpDiffOnTerminate());
-        logMap.put("avg_distance_between", accumulatedStatistics.avgDistanceBetween());
-
         scope.close();
-
         step++;
     }
 
@@ -1253,8 +1224,23 @@ public class TrainingManager {
 
                 double iterationTime = ((System.currentTimeMillis() - iterationStartTime) / 1000.0);
                 double sps = ((args.numSteps) / iterationTime);
-                double averageRewards = rewards.mean().item().toDouble();
-                double totalRewards = rewards.sum().item().toDouble();
+                Tensor learnerRewards = rewards.reshape(-1).index_select(0, learnerIndices);
+                double averageRewards = learnerRewards.mean().item().toDouble();
+                double totalRewards = learnerRewards.sum().item().toDouble();
+                logMap.put("learner_steps", learnerIndices.size(0));
+                episodes.log(logMap);
+                accumulatedStatistics.logWeapons(logMap);
+                logMap.put("bow_selected_steps", accumulatedStatistics.bowSelectedSteps());
+                logMap.put("bow_drawing_steps", accumulatedStatistics.bowDrawingSteps());
+                logMap.put("bow_fully_drawn_steps", accumulatedStatistics.bowFullyDrawnSteps());
+                logMap.put("shield_using_steps", accumulatedStatistics.shieldUsingSteps());
+                logMap.put("damage_dealt", accumulatedStatistics.damageDealt());
+                logMap.put("damage_taken", accumulatedStatistics.damageTaken());
+                logMap.put("damage_blocked", accumulatedStatistics.damageBlocked());
+                logMap.put("arrows_fired", accumulatedStatistics.arrowsFired());
+                logMap.put("arrows_hit", accumulatedStatistics.arrowsHit());
+                logMap.put("avg_hp_diff_on_terminate", accumulatedStatistics.avgHpDiffOnTerminate());
+                logMap.put("avg_distance_between", accumulatedStatistics.avgDistanceBetween());
                 logMap.put("iteration_time", iterationTime);
                 logMap.put("steps_per_second", sps);
                 logMap.put("average_rewards", averageRewards);

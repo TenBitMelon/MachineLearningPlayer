@@ -44,12 +44,13 @@ public final class EvaluationLogger implements AutoCloseable {
     }
 
     private static void metrics(Map<String, Object> row, LoggedStatistics s) {
+        s.logWeapons(row);
         row.put("damage_dealt", s.damageDealt());
         row.put("damage_taken", s.damageTaken());
         row.put("damage_blocked", s.damageBlocked());
         row.put("arrows_fired", s.arrowsFired());
         row.put("arrows_hit", s.arrowsHit());
-        row.put("arrow_accuracy", s.arrowsFired() == null || s.arrowsFired() == 0 ? null : (s.arrowsHit() == null ? 0 : s.arrowsHit()) / s.arrowsFired());
+        row.put("arrow_accuracy", s.arrowsFired() == 0 ? null : s.arrowsHit() / s.arrowsFired());
         row.put("bow_selected_steps", s.bowSelectedSteps());
         row.put("bow_drawing_steps", s.bowDrawingSteps());
         row.put("bow_fully_drawn_steps", s.bowFullyDrawnSteps());

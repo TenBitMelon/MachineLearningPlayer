@@ -266,6 +266,10 @@ public class ExperimentConfig {
             '}';
     }
 
+    public float proximityFactor(int iteration) {
+        return featureFlags.contains(FeatureFlag.PROXIMITY_CURRICULUM) ? rewards.proximityFade(iteration) : 1f;
+    }
+
     public enum FeatureFlag {
         LAYER_NORM,
         LEAK_PROBE,

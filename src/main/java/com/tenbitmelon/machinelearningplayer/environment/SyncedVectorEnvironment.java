@@ -73,7 +73,7 @@ public class SyncedVectorEnvironment {
         }
     }
 
-    public VectorStepResult postTickStep(MinecraftRL model, MinecraftRL.LSTMState nextLstmState, Device device) {
+    public VectorStepResult postTickStep(MinecraftRL model, MinecraftRL.LSTMState nextLstmState, Device device, int[] learnerMask) {
         Observation[] observations = new Observation[numEnvs];
         ServerObservation[] serverObservations = new ServerObservation[numEnvs];
         float[] rewards = new float[numEnvs];
@@ -90,14 +90,14 @@ public class SyncedVectorEnvironment {
             rewards[i] = stepResult.reward();
             terminated[i] = stepResult.terminated();
             truncated[i] = stepResult.truncated();
-            stats.add(stepResult.stats());
+            if (learnerMask[i] != 0) stats.add(stepResult.stats());
             outcomes[i] = stepResult.outcome();
 
             StepResult oppositeStepResult = environments[i + 1].postTickStep();
             rewards[i + 1] = oppositeStepResult.reward();
             terminated[i + 1] = oppositeStepResult.terminated();
             truncated[i + 1] = oppositeStepResult.truncated();
-            stats.add(oppositeStepResult.stats());
+            if (learnerMask[i + 1] != 0) stats.add(oppositeStepResult.stats());
 
             assert terminated[i] == terminated[i + 1] : "Terminated flags do not match for opposite environments";
             assert truncated[i] == truncated[i + 1] : "Truncated flags do not match for opposite environments";

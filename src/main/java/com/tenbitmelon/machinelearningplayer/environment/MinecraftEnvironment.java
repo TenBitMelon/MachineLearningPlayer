@@ -10,8 +10,6 @@ import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.Items;
@@ -21,6 +19,12 @@ import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Projectile;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.craftbukkit.CraftServer;
 import org.bukkit.craftbukkit.entity.CraftEntity;
 import org.bukkit.craftbukkit.entity.CraftLivingEntity;
@@ -34,6 +38,7 @@ import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.inventory.ItemStack;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -45,22 +50,26 @@ import static com.tenbitmelon.machinelearningplayer.util.Utils.*;
 public class MinecraftEnvironment implements Listener {
 
     public static final int NORMALIZATION_DISTANCE = 15;
+    private static final NamespacedKey RELEASE_DISTANCE = new NamespacedKey("mlp", "release_distance");
+    private static final NamespacedKey DRAW_FORCE = new NamespacedKey("mlp", "draw_force");
+    private static final NamespacedKey EPISODE = new NamespacedKey("mlp", "episode");
     private static int nextEnvironmentId = 0;
     public final Vec3 centerPosition;
     public final int posX;
     public final int posZ;
     public final int environmentId;
     private final int[][] heightMap = new int[32][32];
+    private final ArrayList<Entity> allProjectiles = new ArrayList<>();
     public Agent agent;
     public LivingEntity targetEntity;
     public Action lastAction;
     private ExperimentConfig args;
-    private int evaluationIteration;
+    private int episode;
+    private LoggedStatistics events = new LoggedStatistics();
     private MinecraftEnvironment targetEnvironment;
     private double terrainScale = 1f;
     // TextWindow environmentLog;
     private int currentStep = 0;
-    private float lastKnownTargetHealth = 0.0f;
     private float lastKnownMyHealth = 0.0f;
     private float lastKnownDistanceToTarget = 0.0f;
     private boolean fullDrawRewarded = false;
@@ -364,6 +373,9 @@ public class MinecraftEnvironment implements Listener {
         if (initialStep < 0 || initialStep > Math.max(0, args.maxEnvironmentSteps)) {
             throw new IllegalArgumentException("Initial episode step must be within the episode limit");
         }
+        allProjectiles.forEach(Entity::remove);
+        allProjectiles.clear();
+
         this.currentStep = initialStep;
         this.lastAction = null;
 
@@ -415,11 +427,13 @@ public class MinecraftEnvironment implements Listener {
         agent.getInventory().add(((CraftItemStack) itemStack).handle);
 
         // Assuming that when I get reset, the target is also reset and at full health
-        lastKnownTargetHealth = targetEntity.getMaxHealth();
         lastKnownMyHealth = agent.getMaxHealth();
         lastKnownDistanceToTarget = 0.0f;
         fullDrawRewarded = false;
         fullDrawRewardPending = false;
+        episode++;
+        events = new LoggedStatistics();
+        agent.damageBlocked(); // resetting value
         lastSlotSelected = 0;
         arrowWasFired = false;
         hitTargetWithArrow = false;
@@ -471,6 +485,7 @@ public class MinecraftEnvironment implements Listener {
 
         int slotChange = action.slotChange();
         boolean switchingSlot = agent.getInventory().getSelectedSlot() != slotChange;
+        if (switchingSlot) events.switchedSlot();
         int attackUse = action.attackUseItem();
 
         updateFullDrawReward();
@@ -504,9 +519,6 @@ public class MinecraftEnvironment implements Listener {
         float damageTaken = lastKnownMyHealth - myHealth;
         lastKnownMyHealth = myHealth;
 
-        float damageDealt = lastKnownTargetHealth - targetHealth;
-        lastKnownTargetHealth = targetHealth;
-
         float distanceTo = (float) agent.position().distanceTo(targetEntity.position());
         if (lastKnownDistanceToTarget == 0.0f) {
             lastKnownDistanceToTarget = distanceTo;
@@ -518,11 +530,11 @@ public class MinecraftEnvironment implements Listener {
         float reward = 0.0f;
         RewardValues rewards = args.rewards;
 
-        if (CURRENT_MODE == MachineLearningPlayer.Mode.TRAINING) {
-            reward += TrainingManager.curriculum.holdingBonus(lastSlotSelected) * rewards.slotCurriculum;
-        }
-
-        reward += rewards.damageDealt * damageDealt;
+        LoggedStatistics stats = events;
+        events = new LoggedStatistics();
+        // TODO: maybe a separate critical-hit bonus.
+        reward += rewards.swordDamageDealt * stats.swordDamage();
+        reward += rewards.bowDamageDealt * stats.bowDamage();
         reward += rewards.damageTaken * damageTaken;
         // reward += -0.001f; // timestep cost
 
@@ -535,8 +547,8 @@ public class MinecraftEnvironment implements Listener {
             reward += rewards.arrowFired;
         }
 
-        float proximityCurriculumFade = Curriculum.proximityFade(TrainingManager.iteration);
-        reward += rewards.proximity * distanceTo * proximityCurriculumFade;
+        float proximityCurriculumFade = args.proximityFactor(TrainingManager.iteration + (args.startingCheckpoint == null ? 0 : args.startingCheckpoint));
+        reward += rewards.distanceReward(distanceTo, lastSlotSelected) * proximityCurriculumFade;
         reward += rewards.deltaDistance * deltaDistance * proximityCurriculumFade;
 
         // Reward blocking damage with the shield
@@ -571,18 +583,16 @@ public class MinecraftEnvironment implements Listener {
             outcome = StepResult.Outcome.DRAW;
         }
 
-        // I shouldn't be awarding because of truncation
-        boolean truncated = this.currentStep > this.args.maxEnvironmentSteps;
+        boolean truncated = !terminated && this.currentStep > this.args.maxEnvironmentSteps;
 
         Observation observation = getObservation();
         ServerObservation serverObservation = getServerObservation();
 
-        LoggedStatistics stats = new LoggedStatistics();
         stats.addBowSelectedSteps(lastSlotSelected == 1);
         stats.addBowDrawingSteps(isDrawingBow());
         stats.addBowFullyDrawnSteps(isBowFullyDrawn());
         stats.addShieldUsingSteps(agent.isUsingItem() && agent.getUseItem().is(Items.SHIELD));
-        stats.addDamageDealt(damageDealt);
+        stats.addDamageDealt(stats.swordDamage() + stats.bowDamage());
         stats.addDamageTaken(damageTaken);
         stats.addDamageBlocked(myDamageBlocked);
         stats.addArrowsFired(arrowWasFired);
@@ -631,6 +641,16 @@ public class MinecraftEnvironment implements Listener {
     public void onPlayerFireArrow(EntityShootBowEvent event) {
         if (agent == null) return;
         if (!event.getEntity().equals(this.agent.getBukkitEntity())) return;
+        if (targetEntity == null || !(event.getProjectile() instanceof Arrow arrow)) return;
+        allProjectiles.add(event.getProjectile());
+
+        float distance = agent.distanceTo(targetEntity);
+        var data = arrow.getPersistentDataContainer();
+        data.set(RELEASE_DISTANCE, PersistentDataType.FLOAT, distance);
+        data.set(DRAW_FORCE, PersistentDataType.FLOAT, event.getForce());
+        data.set(EPISODE, PersistentDataType.INTEGER, episode);
+        events.shot(distance, event.getForce());
+
         this.arrowWasFired = true;
     }
 
@@ -640,12 +660,37 @@ public class MinecraftEnvironment implements Listener {
         if (!(event.getEntity() instanceof Arrow arrow)) return;
         if (!this.agent.getBukkitEntity().equals(arrow.getShooter())) return;
         if (!this.targetEntity.getBukkitEntity().equals(event.getHitEntity())) return;
+
+        var data = arrow.getPersistentDataContainer();
+        if (data.getOrDefault(EPISODE, PersistentDataType.INTEGER, -1) != episode) return;
+        events.arrowHit(data.get(RELEASE_DISTANCE, PersistentDataType.FLOAT),
+            data.get(DRAW_FORCE, PersistentDataType.FLOAT));
+
         this.hitTargetWithArrow = true;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onDamage(EntityDamageByEntityEvent event) {
+        if (agent == null || targetEntity == null) return;
+        if (!event.getEntity().equals(targetEntity.getBukkitEntity())) return;
+        float damage = Math.min(targetEntity.getHealth(), (float) event.getFinalDamage());
+        if (damage <= 0) return;
+        if (event.getDamager() instanceof Arrow arrow) {
+            if (agent.getBukkitEntity().equals(arrow.getShooter())
+                && arrow.getPersistentDataContainer().getOrDefault(EPISODE, PersistentDataType.INTEGER, -1) == episode) {
+                events.bowDamage(damage);
+            }
+        } else if (event.getDamager().equals(agent.getBukkitEntity())
+            && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
+            && agent.getMainHandItem().is(Items.WOODEN_SWORD)) {
+            events.swordHit(agent.distanceTo(targetEntity), damage);
+        }
     }
 
     public record RewardValues(
         float damageTaken,
-        float damageDealt,
+        float swordDamageDealt,
+        float bowDamageDealt,
         float damageBlocked,
         float bowFullyCharged,
         float arrowFired,
@@ -656,15 +701,31 @@ public class MinecraftEnvironment implements Listener {
         float draw,
         float proximity,
         float deltaDistance,
-        float slotCurriculum
+        float swordMinDistance,
+        float swordMaxDistance,
+        float bowMinDistance,
+        float bowMaxDistance,
+        float closePenaltyScale,
+        float proximityFadeIterations,
+        float proximityFloor
     ) {
         private static final RewardValues DEFAULTS = new RewardValues();
+
+        public RewardValues {
+            if (!(0 <= swordMinDistance && swordMinDistance <= swordMaxDistance
+                && 0 <= bowMinDistance && bowMinDistance <= bowMaxDistance
+                && closePenaltyScale >= 0 && proximityFadeIterations > 0
+                && proximityFloor >= 0 && proximityFloor <= 1)) {
+                throw new IllegalArgumentException("Invalid distance band or proximity schedule");
+            }
+        }
 
         public RewardValues() {
             this(
                 -0.08f,
+                0.16f,
                 0.08f,
-                0.01f,
+                0.05f,
                 0.1f,
                 0.05f,
                 0.004f,
@@ -674,14 +735,21 @@ public class MinecraftEnvironment implements Listener {
                 -1.0f,
                 -0.01f,
                 0.0f,
-                0.001f
+                1.5f,
+                3.0f,
+                8.0f,
+                12.0f,
+                0.5f,
+                1500.0f,
+                0.25f
             );
         }
 
         public RewardValues(Map<Object, Object> map) {
             this(
                 value(map, "damageTaken", DEFAULTS.damageTaken),
-                value(map, "damageDealt", DEFAULTS.damageDealt),
+                value(map, "swordDamageDealt", value(map, "damageDealt", DEFAULTS.swordDamageDealt)),
+                value(map, "bowDamageDealt", value(map, "damageDealt", DEFAULTS.bowDamageDealt)),
                 value(map, "damageBlocked", DEFAULTS.damageBlocked),
                 value(map, "bowFullyCharged", DEFAULTS.bowFullyCharged),
                 value(map, "arrowFired", DEFAULTS.arrowFired),
@@ -691,8 +759,14 @@ public class MinecraftEnvironment implements Listener {
                 value(map, "win", DEFAULTS.win),
                 value(map, "draw", DEFAULTS.draw),
                 value(map, "proximity", DEFAULTS.proximity),
-                value(map, "deltaDistance", DEFAULTS.deltaDistance),
-                value(map, "slotCurriculum", DEFAULTS.slotCurriculum)
+                value(map, "deltaDistance", value(map, "delta_distance", DEFAULTS.deltaDistance)),
+                value(map, "swordMinDistance", DEFAULTS.swordMinDistance),
+                value(map, "swordMaxDistance", DEFAULTS.swordMaxDistance),
+                value(map, "bowMinDistance", DEFAULTS.bowMinDistance),
+                value(map, "bowMaxDistance", DEFAULTS.bowMaxDistance),
+                value(map, "closePenaltyScale", DEFAULTS.closePenaltyScale),
+                value(map, "proximityFadeIterations", DEFAULTS.proximityFadeIterations),
+                value(map, "proximityFloor", DEFAULTS.proximityFloor)
             );
         }
 
@@ -714,10 +788,21 @@ public class MinecraftEnvironment implements Listener {
             }
         }
 
+        public float distanceReward(float distance, int slot) {
+            float min = slot == 1 ? bowMinDistance : swordMinDistance;
+            float max = slot == 1 ? bowMaxDistance : swordMaxDistance;
+            return proximity * (closePenaltyScale * Math.max(0, min - distance) + Math.max(0, distance - max));
+        }
+
+        public float proximityFade(int iteration) {
+            return (float) Curriculum.interpolate(iteration, 0, proximityFadeIterations, 1, proximityFloor);
+        }
+
         public Map<String, Float> toMap() {
             Map<String, Float> values = new LinkedHashMap<>();
             values.put("damageTaken", damageTaken);
-            values.put("damageDealt", damageDealt);
+            values.put("swordDamageDealt", swordDamageDealt);
+            values.put("bowDamageDealt", bowDamageDealt);
             values.put("damageBlocked", damageBlocked);
             values.put("bowFullyCharged", bowFullyCharged);
             values.put("arrowFired", arrowFired);
@@ -728,7 +813,13 @@ public class MinecraftEnvironment implements Listener {
             values.put("draw", draw);
             values.put("proximity", proximity);
             values.put("deltaDistance", deltaDistance);
-            values.put("slotCurriculum", slotCurriculum);
+            values.put("swordMinDistance", swordMinDistance);
+            values.put("swordMaxDistance", swordMaxDistance);
+            values.put("bowMinDistance", bowMinDistance);
+            values.put("bowMaxDistance", bowMaxDistance);
+            values.put("closePenaltyScale", closePenaltyScale);
+            values.put("proximityFadeIterations", proximityFadeIterations);
+            values.put("proximityFloor", proximityFloor);
             return values;
         }
     }
