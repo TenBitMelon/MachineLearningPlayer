@@ -530,7 +530,7 @@ public class TrainingManager {
 
         try (
             Tensor value = actionResult.value();
-            Tensor flattened = value.flatten(); // (numEnvs, 1) -> (numEnvs,)
+            Tensor flattened = value.flatten() // (numEnvs, 1) -> (numEnvs,)
         ) {
             valueViews[step].copy_(flattened);
         }
@@ -543,7 +543,7 @@ public class TrainingManager {
          */
 
         Tensor actionResultAction = actionResult.action();
-        try (Tensor detachedAction = actionResultAction.detach();) {
+        try (Tensor detachedAction = actionResultAction.detach()) {
             actionViews[step].copy_(detachedAction);
         }
         logprobViews[step].copy_(actionResult.totalLogProbs());
@@ -572,6 +572,7 @@ public class TrainingManager {
             LOGGER.warn("runPostTickStep called without a preTickStep. Skipping step.");
             return;
         }
+        needsPostTickStep = false;
 
         PointerScope scope = new PointerScope();
 

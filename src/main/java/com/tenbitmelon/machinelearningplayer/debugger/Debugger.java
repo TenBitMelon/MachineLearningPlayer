@@ -81,6 +81,7 @@ public class Debugger {
         ref.removeButtons = () -> {
             mainDebugWindow.removeControl(setupEvaluation);
             mainDebugWindow.removeControl(setupTraining);
+            Bukkit.getOnlinePlayers().forEach(Player::updateCommands);
         };
         mainDebugWindow.addControl(setupTraining);
         mainDebugWindow.addControl(setupEvaluation);

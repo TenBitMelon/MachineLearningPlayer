@@ -32,9 +32,8 @@ public final class EvaluationManager {
     private static MinecraftEnvironment environment, opponentEnvironment;
     private static Participant first, second;
     private static LivingEntity dummy;
-    private static boolean pending;
+    private static boolean needsPostTickStep;
     private static boolean initialized;
-    private static boolean pauseAfterStep;
     private static int completed;
     private static int episodeLimit;
     private static int stepLimit;
@@ -87,16 +86,17 @@ public final class EvaluationManager {
         Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Loaded checkpoints"), EvaluationManager::loadedModels));
         Debugger.mainDebugWindow.addControl(new BooleanControl(Component.text("Run Evaluation"), () -> runEvaluation, v -> {
             try {
-                setRunning(v);
+                runEvaluation = v;
             } catch (IllegalStateException e) {
                 status = e.getMessage();
             }
         }));
-        Debugger.mainDebugWindow.addControl(new BooleanControl(Component.text("Sprint"), () -> sprint, EvaluationManager::setSprint));
+        Debugger.mainDebugWindow.addControl(new BooleanControl(Component.text("Sprint"), () -> sprint, (value) -> sprint = value));
         Debugger.mainDebugWindow.addControl(new ButtonControl(Component.text("Run Step"), () -> {
             try {
-                setRunning(true);
-                pauseAfterStep = true;
+                runEvaluation = true;
+                evaluationStep();
+                runEvaluation = false;
             } catch (IllegalStateException e) {
                 status = e.getMessage();
             }
@@ -166,11 +166,11 @@ public final class EvaluationManager {
         model.model().close();
     }
 
-    public static void startMatch(String alias, String opponent, int episodes) throws IOException {
+    public static void startMatch(String alias, String opponent, int episodes) {
         startMatch(alias, opponent, episodes, null);
     }
 
-    public static void startMatch(String alias, String opponent, int episodes, LivingEntity target) throws IOException {
+    public static void startMatch(String alias, String opponent, int episodes, LivingEntity target) {
         requireSetup();
         Loaded a = loaded.get(alias);
         Loaded b = opponent == null ? null : loaded.get(opponent);
@@ -223,7 +223,7 @@ public final class EvaluationManager {
                 second = new Participant(b, opponentEnvironment, new EvaluationLogger(output, id, "second", b.identity(), a.identity(), stepLimit, b.config()));
         } catch (IOException | RuntimeException e) {
             stop();
-            throw e;
+            LOGGER.error(e.getMessage());
         }
 
         environment.agent.setEvaluationAlias(alias);
@@ -237,7 +237,7 @@ public final class EvaluationManager {
         if ((first == null && soloSelection == null) || second != null)
             throw new IllegalStateException("Select /ml solo <model> before setting a target.");
 
-        if (pending) throw new IllegalStateException("Pause after a full step before changing targets.");
+        if (needsPostTickStep) throw new IllegalStateException("Pause after a full step before changing targets.");
 
         if (target == environment.agent || target == opponentEnvironment.agent)
             throw new IllegalArgumentException("Select an external living entity.");
@@ -248,86 +248,51 @@ public final class EvaluationManager {
         startMatch(alias, null, remaining, target);
     }
 
-    public static void setRunning(boolean value) {
-        if (value && first == null && !hasScheduledMatch())
-            throw new IllegalStateException("Select a match with /ml match or /ml solo first.");
-
-        if (value) pauseAfterStep = false;
-        runEvaluation = value;
-
-        if (!value) Bukkit.getServerTickManager().stopSprinting();
-    }
-
     private static boolean hasScheduledMatch() {
         return args != null && matchIndex < args.matches.size();
-    }
-
-    public static void setSprint(boolean value) {
-        sprint = value;
-        if (!value) Bukkit.getServerTickManager().stopSprinting();
     }
 
     public static void evaluationStep() {
         if (CURRENT_MODE != Mode.EVALUATION || !runEvaluation) return;
 
-        try {
-            if (!environment.isReady() || ((args != null || second != null) && !opponentEnvironment.isReady())) {
-                status = "Waiting for evaluation agents";
-                Bukkit.getServerTickManager().stopSprinting();
+        if (!environment.isReady() || ((args != null || second != null) && !opponentEnvironment.isReady())) {
+            status = "Waiting for evaluation agents";
+            Bukkit.getServerTickManager().stopSprinting();
+            runEvaluation = false;
+            return;
+        }
+
+
+        if (first == null) {
+            if (!hasScheduledMatch()) {
+                runEvaluation = false;
                 return;
             }
-            if (first == null) {
-                if (!hasScheduledMatch()) {
-                    setRunning(false);
-                    return;
-                }
-                var match = args.matches.get(matchIndex);
-                LOGGER.info("Evaluation match {}/{}: {} vs {}", matchIndex + 1, args.matches.size(),
-                    match.first.alias(), match.second.alias());
-                startMatch(match.first.alias(), match.second.alias(), match.episodes);
-                setRunning(true);
-            }
-            if (sprint || args != null) Bukkit.getServerTickManager().requestGameToSprint(200);
-            else Bukkit.getServerTickManager().stopSprinting();
 
+            EvaluationConfig.Match match = args.matches.get(matchIndex);
+            LOGGER.info("Evaluation match {}/{}: {} vs {}", matchIndex + 1, args.matches.size(), match.first.alias(), match.second.alias());
+            startMatch(match.first.alias(), match.second.alias(), match.episodes);
+            runEvaluation = true;
+        }
+
+        if (sprint || args != null) {
+            Bukkit.getServerTickManager().requestGameToSprint(200);
+        } else {
+            Bukkit.getServerTickManager().stopSprinting();
+        }
+
+        try {
             if (!initialized) resetEpisode();
 
-            if (!pending) {
-                Action a = first.action();
-                Action b = second == null ? null : second.action();
+            runPostTickStep();
 
-                environment.preTickStep(a);
-
-                if (b != null) opponentEnvironment.preTickStep(b);
-                pending = true;
-            } else {
-                StepResult a = environment.postTickStep();
-                StepResult b = second == null ? null : opponentEnvironment.postTickStep();
-
-                first.record(a);
-                if (b != null) second.record(b);
-
-                pending = false;
-
-                if (pauseAfterStep) {
-                    pauseAfterStep = false;
-                    setRunning(false);
-                }
-
-                if (a.logicalOrTerminationAndTruncation() != 0 || (b != null && b.logicalOrTerminationAndTruncation() != 0) || first.length >= stepLimit) {
-                    first.finish(a);
-                    if (b != null) second.finish(b);
-
-                    completed++;
-                    lastSummary = matchSummary();
-
-                    if (completed >= episodeLimit) {
-                        finishMatch();
-                    } else {
-                        resetEpisode();
-                    }
-                }
+            if (completed >= episodeLimit) {
+                finishMatch();
+                return;
             }
+
+            runPreTickStep();
+
         } catch (Exception e) {
             LOGGER.error("Evaluation failed: {}", e);
             e.printStackTrace();
@@ -337,15 +302,50 @@ public final class EvaluationManager {
         }
     }
 
-    private static void finishMatch() throws IOException {
-        stop();
-        status = "Evaluation complete";
-        if (args == null) return;
-        matchIndex++;
-        if (hasScheduledMatch()) {
-            setRunning(true);
+    private static void runPreTickStep() {
+        Action a = first.action();
+        Action b = second == null ? null : second.action();
+
+        environment.preTickStep(a);
+
+        if (b != null) opponentEnvironment.preTickStep(b);
+        needsPostTickStep = true;
+    }
+
+    private static void runPostTickStep() {
+        if (!needsPostTickStep) {
             return;
         }
+        needsPostTickStep = false;
+
+        StepResult a = environment.postTickStep();
+        StepResult b = second == null ? null : opponentEnvironment.postTickStep();
+
+        first.record(a);
+        if (b != null) second.record(b);
+
+        if (a.logicalOrTerminationAndTruncation() != 0 || (b != null && b.logicalOrTerminationAndTruncation() != 0) || first.length >= stepLimit) {
+            first.finish(a);
+            if (b != null) second.finish(b);
+
+            completed++;
+            lastSummary = matchSummary();
+            resetEpisode();
+        }
+
+    }
+
+    private static void finishMatch() throws IOException {
+        status = "Evaluation complete";
+        stop();
+        if (args == null) return;
+
+        matchIndex++;
+        if (hasScheduledMatch()) {
+            runEvaluation = true;
+            return;
+        }
+
         Files.createFile(output.resolve("complete"));
         Bukkit.shutdown();
     }
@@ -371,32 +371,9 @@ public final class EvaluationManager {
         if (second != null) second.reset();
 
         initialized = true;
-        pending = false;
+        needsPostTickStep = false;
 
         status = "Episodes " + completed + "/" + episodeLimit;
-    }
-
-    public static void resetEnvironments() {
-        if (first == null) {
-            lastSummary = Component.text("No evaluation match selected.");
-            return;
-        }
-
-        String alias = first.loaded.identity().alias();
-        String opponent = second == null ? null : second.loaded.identity().alias();
-
-        LivingEntity target = environment.targetEntity;
-        int episodes = episodeLimit;
-
-        try {
-            startMatch(alias, opponent, episodes, target);
-            if (environment.isReady() && (second == null || opponentEnvironment.isReady()))
-                resetEpisode();
-
-        } catch (IOException | RuntimeException e) {
-            stop();
-            status = "Could not reset evaluation: " + e.getMessage();
-        }
     }
 
     public static void stop() {
@@ -421,9 +398,8 @@ public final class EvaluationManager {
         if (opponentEnvironment != null && opponentEnvironment.agent != null)
             opponentEnvironment.agent.setEvaluationAlias(null);
         soloSelection = null;
-        pending = false;
+        needsPostTickStep = false;
         initialized = false;
-        pauseAfterStep = false;
         status = "Evaluation stopped";
     }
 
@@ -521,8 +497,12 @@ public final class EvaluationManager {
             length++;
         }
 
-        void finish(StepResult result) throws IOException {
-            logger.episode(reward, length, stats, result.outcome(), result.myHealth(), result.targetHealth());
+        void finish(StepResult result) {
+            try {
+                logger.episode(reward, length, stats, result.outcome(), result.myHealth(), result.targetHealth());
+            } catch (Exception e) {
+                LOGGER.error("Failed to log training metrics: {}", e.getMessage());
+            }
         }
 
         @Override

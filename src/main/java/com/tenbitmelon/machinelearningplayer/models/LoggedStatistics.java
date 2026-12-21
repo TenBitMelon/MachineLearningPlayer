@@ -27,6 +27,15 @@ public final class LoggedStatistics {
     private double swordDistance;
     private float swordDamage;
     private float bowDamage;
+    private int aimSamples;
+    private double aimErrorDegrees;
+    private double aimReward;
+    private int releaseAimSamples;
+    private double releaseAimErrorDegrees;
+
+    private static double angleDegrees(double cosine) {
+        return Math.toDegrees(Math.acos(Math.clamp(cosine, -1.0, 1.0)));
+    }
 
     public void add(LoggedStatistics stats) {
         shots += stats.shots;
@@ -40,6 +49,11 @@ public final class LoggedStatistics {
         swordDistance += stats.swordDistance;
         swordDamage += stats.swordDamage;
         bowDamage += stats.bowDamage;
+        aimSamples += stats.aimSamples;
+        aimErrorDegrees += stats.aimErrorDegrees;
+        aimReward += stats.aimReward;
+        releaseAimSamples += stats.releaseAimSamples;
+        releaseAimErrorDegrees += stats.releaseAimErrorDegrees;
         bowSelectedSteps += stats.bowSelectedSteps;
         bowDrawingSteps += stats.bowDrawingSteps;
         bowFullyDrawnSteps += stats.bowFullyDrawnSteps;
@@ -135,6 +149,17 @@ public final class LoggedStatistics {
 
     public void switchedSlot() {switches++;}
 
+    public void aim(double cosine, float reward) {
+        aimSamples++;
+        aimErrorDegrees += angleDegrees(cosine);
+        aimReward += reward;
+    }
+
+    public void releaseAim(double cosine) {
+        releaseAimSamples++;
+        releaseAimErrorDegrees += angleDegrees(cosine);
+    }
+
     public float bowSelectedSteps() {return bowSelectedSteps;}
 
     public float bowDrawingSteps() {return bowDrawingSteps;}
@@ -162,6 +187,9 @@ public final class LoggedStatistics {
     public float bowDamage() {return bowDamage;}
 
     public void logWeapons(Map<String, Object> row) {
+        row.put("avg_aim_error_deg", aimSamples == 0 ? null : aimErrorDegrees / aimSamples);
+        row.put("avg_arrow_release_aim_error_deg", releaseAimSamples == 0 ? null : releaseAimErrorDegrees / releaseAimSamples);
+        row.put("aim_reward", aimReward);
         row.put("slot_switches", switches);
         row.put("sword_hits", swordHits);
         row.put("sword_damage_dealt", swordDamage);

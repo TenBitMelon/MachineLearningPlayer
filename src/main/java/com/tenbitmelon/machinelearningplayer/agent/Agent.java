@@ -306,6 +306,7 @@ public class Agent extends ServerPlayer {
         this.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
         this.reset();
         this.actionPack.stopAll();
+        this.invulnerableTime = 0;
 
         float yRot = (float) ((Math.random() - 0.5f) * yawDeviation); // Yaw
         float xRot = (float) (Math.random() * 180.0f - 90.0f); // Pitch

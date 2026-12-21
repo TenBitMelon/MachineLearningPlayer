@@ -4,9 +4,9 @@ import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.MachineLearningPlayer;
 import com.tenbitmelon.machinelearningplayer.agent.Agent;
 import com.tenbitmelon.machinelearningplayer.agent.EntityPlayerActionPack;
-import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.models.LoggedStatistics;
 import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
+import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -20,14 +20,12 @@ import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
-import org.bukkit.entity.Projectile;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.craftbukkit.CraftServer;
-import org.bukkit.craftbukkit.entity.CraftEntity;
-import org.bukkit.craftbukkit.entity.CraftLivingEntity;
 import org.bukkit.craftbukkit.inventory.CraftItemStack;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Arrow;
@@ -46,6 +44,7 @@ import java.util.concurrent.CompletableFuture;
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.CURRENT_MODE;
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
 import static com.tenbitmelon.machinelearningplayer.util.Utils.*;
+import static net.minecraft.core.Direction.*;
 
 public class MinecraftEnvironment implements Listener {
 
@@ -83,11 +82,29 @@ public class MinecraftEnvironment implements Listener {
         this.environmentId = nextEnvironmentId++;
 
         int[] coords = szudzikUnpairing(this.environmentId / 2);
+        int[] maxCoords = szudzikUnpairing(args.numEnvs / 2 - 1);
 
         generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 1);
         generateFloorForChunk(coords[0] * 2, 2, coords[1] * 2, 1);
         generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 2);
         generateFloorForChunk(coords[0] * 2, 2, coords[1] * 2, 2);
+
+        if (coords[0] == 0) {
+            generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 1, WEST);
+            generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 2, WEST);
+        }
+        if (coords[1] == 0) {
+            generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 1, NORTH);
+            generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 1, NORTH);
+        }
+        if (coords[0] == maxCoords[0]) {
+            generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 1, EAST);
+            generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 2, EAST);
+        }
+        if (coords[1] == maxCoords[1]) {
+            generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 2, SOUTH);
+            generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 2, SOUTH);
+        }
 
         this.posX = (coords[0] * 2 + 1) * 16;
         this.posZ = (coords[1] * 2 + 1) * 16;
@@ -242,6 +259,28 @@ public class MinecraftEnvironment implements Listener {
         }
     }
 
+    private void generateWallForChunk(int chunkX, int xChunkOffset, int chunkZ, int zChunkOffset, Direction direction) {
+        Chunk chunk = WORLD.getChunkAt(chunkX + xChunkOffset, chunkZ + zChunkOffset);
+        chunk.load();
+
+        int startX = chunk.getX() * 16 + (direction == EAST ? 16 : -1);
+        int startZ = chunk.getZ() * 16 + (direction == SOUTH ? 16 : -1);
+        int offsetX = direction == NORTH || direction == SOUTH ? 1 : 0;
+        int offsetZ = direction == EAST || direction == WEST ? 1 : 0;
+
+        for (int edge = 0; edge <= 16; edge++) {
+            int worldX = startX + offsetX * edge;
+            int worldZ = startZ + offsetZ * edge;
+
+            for (int y = -16; y < 2; y++) {
+                Block blockAt = WORLD.getBlockAt(worldX, y, worldZ);
+                if (!blockAt.getType().equals(Material.AIR)) continue;
+                if (y < 0) blockAt.setType(Material.RED_STAINED_GLASS);
+                else blockAt.setType(Material.RESIN_BRICK_WALL);
+            }
+        }
+    }
+
     public void configureEvaluation(ExperimentConfig config) {
         args = config;
     }
@@ -271,7 +310,7 @@ public class MinecraftEnvironment implements Listener {
 
     public Observation getObservation() {
         // LOGGER.info("Getting observation for environment " + this.environmentId + " at step " + this.currentStep + ", agent: " + this.agent.getName());
-        float pitchScaled = (agent.getXRot() / 90.0f); // Normalize pitch to [-1, 1] where 1 is looking straight up and -1 is looking straight down
+        float pitchScaled = (agent.getXRot() / 90.0f); // Normalize pitch to [-1, 1]: -1 up, +1 down
 
         // getYRot is in Degrees
         // yRot expects Radians
@@ -389,7 +428,7 @@ public class MinecraftEnvironment implements Listener {
 
             yawDeviation = Curriculum.interpolate(TrainingManager.iteration, 0, 1000, 20.0, 180.0);
 
-            double newTerrainScale = Curriculum.interpolate((double) (TrainingManager.iteration / 30), 0, 10, 0f, 1f);
+            double newTerrainScale = Curriculum.interpolate(TrainingManager.iteration / 30, 0, 10, 0f, 1f);
             if (newTerrainScale != terrainScale) {
                 terrainScale = newTerrainScale;
 
@@ -530,6 +569,8 @@ public class MinecraftEnvironment implements Listener {
         float reward = 0.0f;
         RewardValues rewards = args.rewards;
 
+        reward += rewards.timePenalty;
+
         LoggedStatistics stats = events;
         events = new LoggedStatistics();
         // TODO: maybe a separate critical-hit bonus.
@@ -555,9 +596,10 @@ public class MinecraftEnvironment implements Listener {
         reward += rewards.damageBlocked * myDamageBlocked;
 
         // Reward aiming at target
-        Vec3 directionToTarget = targetEntity.getEyePosition().subtract(agent.getEyePosition()).normalize();
-        float targetLooking = (float) agent.getLookAngle().dot(directionToTarget);
-        reward += rewards.lookingAtTarget * targetLooking;
+        float targetLooking = (float) targetAimCosine();
+        float aimReward = (float) (rewards.lookingAtTarget * Math.pow(targetLooking, 3));
+        reward += aimReward;
+        stats.aim(targetLooking, aimReward);
 
         // Hitting with an arrow
         if (hitTargetWithArrow) {
@@ -574,6 +616,7 @@ public class MinecraftEnvironment implements Listener {
         } else if (myHealth > 0 && targetHealth <= 0) {
             // I WON (I am alive, other died)
             reward += rewards.win;
+            reward += myHealth / agent.getMaxHealth() * rewards.remainingHealthBonus;
             terminated = true;
             outcome = StepResult.Outcome.WIN;
         } else if (myHealth <= 0 && targetHealth <= 0) {
@@ -616,6 +659,11 @@ public class MinecraftEnvironment implements Listener {
         );
     }
 
+    private double targetAimCosine() {
+        Vec3 directionToTarget = targetEntity.getEyePosition().subtract(agent.getEyePosition()).normalize();
+        return agent.getLookAngle().dot(directionToTarget);
+    }
+
     private boolean isDrawingBow() {
         return agent.isUsingItem() && agent.getUseItem().is(Items.BOW);
     }
@@ -650,6 +698,7 @@ public class MinecraftEnvironment implements Listener {
         data.set(DRAW_FORCE, PersistentDataType.FLOAT, event.getForce());
         data.set(EPISODE, PersistentDataType.INTEGER, episode);
         events.shot(distance, event.getForce());
+        events.releaseAim(targetAimCosine());
 
         this.arrowWasFired = true;
     }
@@ -688,6 +737,7 @@ public class MinecraftEnvironment implements Listener {
     }
 
     public record RewardValues(
+        float timePenalty,
         float damageTaken,
         float swordDamageDealt,
         float bowDamageDealt,
@@ -707,7 +757,8 @@ public class MinecraftEnvironment implements Listener {
         float bowMaxDistance,
         float closePenaltyScale,
         float proximityFadeIterations,
-        float proximityFloor
+        float proximityFloor,
+        float remainingHealthBonus
     ) {
         private static final RewardValues DEFAULTS = new RewardValues();
 
@@ -722,14 +773,15 @@ public class MinecraftEnvironment implements Listener {
 
         public RewardValues() {
             this(
+                -0.00025f,
                 -0.08f,
                 0.16f,
                 0.08f,
                 0.05f,
-                0.1f,
-                0.05f,
+                0.01f,
+                0.0f, // 0.05f,
                 0.004f,
-                0.8f,
+                0.0f, // 0.8f
                 -5.0f,
                 6.0f,
                 -1.0f,
@@ -740,13 +792,15 @@ public class MinecraftEnvironment implements Listener {
                 8.0f,
                 12.0f,
                 0.5f,
-                1500.0f,
-                0.25f
+                1000.0f,
+                0.0f,
+                2.0f
             );
         }
 
         public RewardValues(Map<Object, Object> map) {
             this(
+                value(map, "timePenalty", DEFAULTS.timePenalty),
                 value(map, "damageTaken", DEFAULTS.damageTaken),
                 value(map, "swordDamageDealt", value(map, "damageDealt", DEFAULTS.swordDamageDealt)),
                 value(map, "bowDamageDealt", value(map, "damageDealt", DEFAULTS.bowDamageDealt)),
@@ -766,7 +820,8 @@ public class MinecraftEnvironment implements Listener {
                 value(map, "bowMaxDistance", DEFAULTS.bowMaxDistance),
                 value(map, "closePenaltyScale", DEFAULTS.closePenaltyScale),
                 value(map, "proximityFadeIterations", DEFAULTS.proximityFadeIterations),
-                value(map, "proximityFloor", DEFAULTS.proximityFloor)
+                value(map, "proximityFloor", DEFAULTS.proximityFloor),
+                value(map, "remainingHealthBonus", DEFAULTS.remainingHealthBonus)
             );
         }
 
@@ -800,6 +855,7 @@ public class MinecraftEnvironment implements Listener {
 
         public Map<String, Float> toMap() {
             Map<String, Float> values = new LinkedHashMap<>();
+            values.put("timePenalty", timePenalty);
             values.put("damageTaken", damageTaken);
             values.put("swordDamageDealt", swordDamageDealt);
             values.put("bowDamageDealt", bowDamageDealt);
@@ -820,6 +876,7 @@ public class MinecraftEnvironment implements Listener {
             values.put("closePenaltyScale", closePenaltyScale);
             values.put("proximityFadeIterations", proximityFadeIterations);
             values.put("proximityFloor", proximityFloor);
+            values.put("remainingHealthBonus", remainingHealthBonus);
             return values;
         }
     }

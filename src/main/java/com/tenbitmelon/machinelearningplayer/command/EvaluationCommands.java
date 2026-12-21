@@ -109,7 +109,7 @@ public final class EvaluationCommands {
                                     EvaluationManager.startMatch(ctx.getArgument("first", String.class), ctx.getArgument("second", String.class), ctx.getArgument("episodes", Integer.class));
                                     ctx.getSource().getSender().sendMessage(EvaluationManager.getDetailedEvaluationSummary());
                                     return Command.SINGLE_SUCCESS;
-                                } catch (IOException | IllegalArgumentException | IllegalStateException e) {
+                                } catch (IllegalArgumentException | IllegalStateException e) {
                                     ctx.getSource().getSender().sendMessage(Component.text(e.getMessage()));
                                     return 0;
                                 }
@@ -122,7 +122,7 @@ public final class EvaluationCommands {
                             EvaluationManager.startMatch(ctx.getArgument("alias", String.class), null, ctx.getArgument("episodes", Integer.class));
                             ctx.getSource().getSender().sendMessage(EvaluationManager.getDetailedEvaluationSummary());
                             return Command.SINGLE_SUCCESS;
-                        } catch (IOException | IllegalArgumentException | IllegalStateException e) {
+                        } catch (IllegalArgumentException | IllegalStateException e) {
                             ctx.getSource().getSender().sendMessage(Component.text(e.getMessage()));
                             return 0;
                         }
@@ -130,7 +130,7 @@ public final class EvaluationCommands {
             .then(Commands.literal("run")
                 .requires(commandSourceStack -> CURRENT_MODE == MachineLearningPlayer.Mode.EVALUATION)
                 .executes(ctx -> {
-                    EvaluationManager.setRunning(!EvaluationManager.runEvaluation);
+                    EvaluationManager.runEvaluation = !EvaluationManager.runEvaluation;
                     ctx.getSource().getSender().sendMessage(Component.text("Evaluation started."));
                     return Command.SINGLE_SUCCESS;
                 }))
@@ -147,7 +147,7 @@ public final class EvaluationCommands {
                     CommandSender sender = ctx.getSource().getSender();
 
                     EvaluationManager.sprint = true;
-                    EvaluationManager.setRunning(true);
+                    EvaluationManager.runEvaluation = true;
 
                     sender.sendPlainMessage("Starting production run...");
                     Debugger.disable();
