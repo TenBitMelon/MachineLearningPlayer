@@ -1,6 +1,6 @@
 package com.tenbitmelon.machinelearningplayer.util.distributions;
 
-import org.bytedeco.pytorch.LongArrayRef;
+import org.bytedeco.pytorch.NoGradGuard;
 import org.bytedeco.pytorch.LongOptional;
 import org.bytedeco.pytorch.Tensor;
 import org.bytedeco.pytorch.TensorVector;
@@ -8,42 +8,26 @@ import org.bytedeco.pytorch.global.torch;
 
 public class Categorical implements AutoCloseable {
 
+    public static final LongOptional LONG_n1 = new LongOptional(-1).retainReference();
+    public static final LongOptional LONG_0 = new LongOptional(0).retainReference();
+    public static final LongOptional LONG_1 = new LongOptional(1).retainReference();
+
     private final Tensor logits;
     private final Tensor probs;
-    private final long numEvents;
-    private final LongArrayRef batchSize;
 
-    public Categorical(Tensor logits) { // TODO: Make into or a version that works in batches so all of the actions can be sampled at once
-        this.logits = logits.sub(logits.logsumexp(new long[]{-1}, true));
-
-        this.probs = torch.softmax(this.logits, -1);
-        this.numEvents = this.logits.size(-1);
-
-        // self._param.size()[:-1] if self._param.ndimension() > 1 else torch.Size()
-        if (this.logits.ndimension() > 1) {
-            LongArrayRef sizes = this.logits.sizes();
-            this.batchSize = sizes.slice(0, sizes.size() - 1);
-        } else {
-            this.batchSize = new LongArrayRef(0);
-        }
+    public Categorical(Tensor logits) {
+        this.logits = torch.log_softmax(logits, -1);
+        this.probs = this.logits.exp();
     }
 
-    /*
-    def sample(self, sample_shape=torch.Size()):
-        if not isinstance(sample_shape, torch.Size):
-            sample_shape = torch.Size(sample_shape)
-        probs_2d = self.probs.reshape(-1, self._num_events)
-        samples_2d = torch.multinomial(probs_2d, sample_shape.numel(), True).T
-        return samples_2d.reshape(self._extended_shape(sample_shape))
-     */
-
     public Tensor sample() {
-        Tensor probs2d = this.probs.reshape(-1, this.numEvents); // (batch..., numEvents) -> (prod(batch), numEvents)
-        Tensor samples2d = torch.multinomial(probs2d, 1, true, null).t(); // (batch, 1) -> (1, batch)
-        Tensor reshaped = samples2d.reshape(batchSize); // (1, batch) -> (batch,)
-        probs2d.close();
-        samples2d.close();
-        return reshaped;
+        try (NoGradGuard ignored = new NoGradGuard();
+             Tensor noise = torch.empty_like(this.probs)) {
+            noise.exponential_();
+            try (Tensor scores = this.probs.div(noise)) {
+                return scores.argmax(LONG_n1, false); // (batch..., numEvents) -> (batch...)
+            }
+        }
     }
 
     /*
@@ -63,7 +47,7 @@ public class Categorical implements AutoCloseable {
         TensorVector broadcasted = torch.broadcast_tensors(vector);
         Tensor broadFirst = broadcasted.get(0);
         Tensor log_pmf = broadcasted.get(1);
-        Tensor sliced = broadFirst.slice(-1, new LongOptional(0), new LongOptional(1), 1);
+        Tensor sliced = broadFirst.slice(-1, LONG_0, LONG_1, 1);
         Tensor gathered = log_pmf.gather(-1, sliced);
         Tensor squeezed = gathered.squeeze(-1); // (batch, 1) -> (batch,)
 
@@ -100,7 +84,5 @@ public class Categorical implements AutoCloseable {
     public void close() {
         this.logits.close();
         this.probs.close();
-        this.batchSize.close();
     }
 }
-

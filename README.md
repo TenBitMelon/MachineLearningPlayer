@@ -123,13 +123,28 @@ which do not exist anymore.
 
    The plugin registers the `/ml` command tree:
 
-    * `/ml runTraining`: Toggles the training loop on/off.
-    * `/ml sprint`: Toggles whether agents are forced to sprint.
-    * `/ml checkpoint`: Manually saves the model to disk.
+    * `/ml mode <train|eval>`: Sets up training or eval. Must be run first for other commands to be available
+    * `/ml debugger disable`: Permanently disables the debugger and debugger UIs
     * `/ml loglevel <debug|info|warn>`: Changes console logging verbosity.
-    * `/ml uiupdates`: Pauses/Resumes the in-game debug UI (saves performance).
-    * `/ml args`: Displays current hyperparameters from `ExperimentConfig`.
-    * `/ml productionRun`: Disables UI and starts high-speed training.
+
+    - Training Commands:
+        * `/ml productionRun`: Disables UI and starts high-speed training.
+        * `/ml sprint`: Toggles whether the server sprints.
+        * `/ml run`: Toggles the running training
+        * `/ml config`: Prints the current config used for training
+    - Evaluation Commands:
+        * `/ml runs <amount shown>`: Prints all the saved run snapshots in the training directory. You can click the
+          snapshots to load them.
+        * `/ml load <alias> <experiment> <checkpoint>`: Loads the snapshot file from Experiment #Checkpoint under the
+          Alias.
+        * `/ml loaded`: Lists the loaded model snapshots and their alias
+        * `/ml unload <alias>`: Unloads the model with that alias
+        * `/ml match <alias1> <alias2> <episodes>`: Puts Alias1 and Alias2 in an environment to fight
+        * `/ml solo <alias> <episodes>`: Puts Alias up against any other entity. Sneak-Right-Click an entity to set as
+        * `/ml target <entity>`: Sets the solo evaluation target to this entity.
+        * `/ml run`: Toggles the running. Run this after `match` or `solo`.
+        * `/ml stop`: Stops the evaluation
+        * `/ml productionRun`: Disables the UI and starts high-speed evals.
 
 ## Trainings
 

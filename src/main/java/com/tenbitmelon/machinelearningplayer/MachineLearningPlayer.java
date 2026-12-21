@@ -109,6 +109,10 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
         pluginManager.registerEvents(this, this);
         pluginManager.registerEvents(Debugger.DebugListener.INSTANCE, this);
 
+        for (World world : Bukkit.getWorlds()) {
+            initializeWorld(world);
+        }
+
         this.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
             final Commands commands = event.registrar();
             commands.register(MachineLearningCommand.register(this), "Run the machine learning command");
@@ -122,8 +126,10 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
         // -DexperimentId=%EXPERIMENT%
         String experimentId = System.getProperty("experimentId");
         String evaluationId = System.getProperty("evaluationId");
+        boolean productionEvaluation = evaluationId != null && !evaluationId.isEmpty() && !evaluationId.equals("null");
+        boolean productionTraining = experimentId != null && !experimentId.isEmpty() && !experimentId.equals("null");
 
-        if (evaluationId != null && !evaluationId.isEmpty()) {
+        if (productionEvaluation) {
             Bukkit.getScheduler().runTaskLater(this, () -> {
                 try {
                     CURRENT_MODE = Mode.EVALUATION;
@@ -142,7 +148,7 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
                     }
                 }.runTaskLater(MachineLearningPlayer.PLUGIN, 100);
             }, 10);
-        } else if (experimentId != null && !experimentId.isEmpty() && !experimentId.equals("null")) {
+        } else if (productionTraining) {
             LOGGER.info("Loading experiment from file: {}", experimentId);
             TrainingManager.args = ExperimentConfig.fromFile("training/" + experimentId + "/args.yaml");
 
@@ -179,41 +185,41 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
             }
         }.runTaskTimer(this, 0, 1);
 
-
-        Path pluginDir = getDataFolder().getParentFile().toPath();
-        try {
-            watchService = FileSystems.getDefault().newWatchService();
-            pluginDir.register(watchService, StandardWatchEventKinds.ENTRY_MODIFY, StandardWatchEventKinds.ENTRY_CREATE);
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
-        LOGGER.info("Watching plugin directory for changes: {}", pluginDir);
-
-        watchThread = new Thread(() -> {
+        if (!(productionEvaluation || productionTraining)) {
+            Path pluginDir = getDataFolder().getParentFile().toPath();
             try {
-                while (!Thread.currentThread().isInterrupted()) {
-                    WatchKey key = watchService.take();
-                    try {
-                        for (WatchEvent<?> event : key.pollEvents()) {
-                            Path context = (Path) event.context();
-                            if (context.toString().endsWith(".jar")) {
-                                Bukkit.restart();
-                                return;
-                            }
-                        }
-                    } finally {
-                        key.reset();
-                    }
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } catch (ClosedWatchServiceException ignored) {
-                // Expected on disable when watchService.close() is called.
+                watchService = FileSystems.getDefault().newWatchService();
+                pluginDir.register(watchService, StandardWatchEventKinds.ENTRY_MODIFY, StandardWatchEventKinds.ENTRY_CREATE);
+            } catch (IOException e) {
+                throw new RuntimeException(e);
             }
-        }, "MLP-PluginDirWatcher");
-        watchThread.setDaemon(true);
-        watchThread.start();
+            LOGGER.info("Watching plugin directory for changes: {}", pluginDir);
 
+            watchThread = new Thread(() -> {
+                try {
+                    while (!Thread.currentThread().isInterrupted()) {
+                        WatchKey key = watchService.take();
+                        try {
+                            for (WatchEvent<?> event : key.pollEvents()) {
+                                Path context = (Path) event.context();
+                                if (context.toString().endsWith(".jar")) {
+                                    Bukkit.restart();
+                                    return;
+                                }
+                            }
+                        } finally {
+                            key.reset();
+                        }
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (ClosedWatchServiceException ignored) {
+                    // Expected on disable when watchService.close() is called.
+                }
+            }, "MLP-PluginDirWatcher");
+            watchThread.setDaemon(true);
+            watchThread.start();
+        }
     }
 
     @Override
@@ -286,7 +292,7 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
                 EvaluationManager.setTarget((LivingEntity) handle);
                 Component name = handle instanceof Agent agent ? agent.displayLabel() : entity.name();
                 player.sendMessage(Component.text("Set evaluation target to ").append(name));
-            } catch (IOException | IllegalStateException | IllegalArgumentException e) {
+            } catch (IllegalStateException | IllegalArgumentException e) {
                 player.sendMessage(Component.text(e.getMessage()));
             }
         }
@@ -294,10 +300,14 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
 
     @EventHandler
     public void onWorldLoad(WorldLoadEvent event) {
-        World world = event.getWorld();
+        initializeWorld(event.getWorld());
+    }
+
+    private void initializeWorld(World world) {
         world.setTime(0);
         world.setWeatherDuration(0);
         world.setStorm(false);
+        world.setThundering(false);
         world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
         world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
         world.setGameRule(GameRule.DO_MOB_SPAWNING, false);

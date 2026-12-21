@@ -275,7 +275,7 @@ public class MinecraftEnvironment implements Listener {
             for (int y = -16; y < 2; y++) {
                 Block blockAt = WORLD.getBlockAt(worldX, y, worldZ);
                 if (!blockAt.getType().equals(Material.AIR)) continue;
-                if (y < 0) blockAt.setType(Material.RED_STAINED_GLASS);
+                if (y <= 0) blockAt.setType(Material.RED_STAINED_GLASS);
                 else blockAt.setType(Material.RESIN_BRICK_WALL);
             }
         }
@@ -423,8 +423,8 @@ public class MinecraftEnvironment implements Listener {
         double yawDeviation = 180.0;
 
         if (CURRENT_MODE == MachineLearningPlayer.Mode.TRAINING) {
-            minRadius = Curriculum.interpolate(TrainingManager.iteration, 0, 3000, 3.0, 4.0);
-            maxRadius = Curriculum.interpolate(TrainingManager.iteration, 0, 3000, 8.0, 14.0);
+            minRadius = Curriculum.interpolate(TrainingManager.iteration, 0, 3000, 1.0, 6.0);
+            maxRadius = Curriculum.interpolate(TrainingManager.iteration, 0, 3000, 3.0, 14.0);
 
             yawDeviation = Curriculum.interpolate(TrainingManager.iteration, 0, 1000, 20.0, 180.0);
 
@@ -778,14 +778,14 @@ public class MinecraftEnvironment implements Listener {
                 0.16f,
                 0.08f,
                 0.05f,
-                0.01f,
+                0.0f,
                 0.0f, // 0.05f,
                 0.004f,
                 0.0f, // 0.8f
                 -5.0f,
                 6.0f,
                 -1.0f,
-                -0.01f,
+                0.0f,
                 0.0f,
                 1.5f,
                 3.0f,

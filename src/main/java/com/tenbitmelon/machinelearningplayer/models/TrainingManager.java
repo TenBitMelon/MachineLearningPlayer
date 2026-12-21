@@ -22,6 +22,7 @@ import org.bytedeco.pytorch.global.torch_cuda;
 
 import javax.annotation.Nullable;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -45,6 +46,7 @@ public class TrainingManager {
     /** Shape: [numEnvs] */
     public static Tensor onesLikeNumEnvs;
     public static ExperimentConfig args = new ExperimentConfig();
+    private static final float[] actionArray = new float[args.numEnvs * Action.ACTION_SPACE_SIZE];
     public static boolean quitOnFinish = false;
     static SyncedVectorEnvironment environment;
     static MinecraftRL model;
@@ -61,6 +63,7 @@ public class TrainingManager {
     static LeakLogger leakLogger;
     static TensorVector modelParameters;
     private static int[] learnerMask;
+    private static Tensor learnerMaskTensor;
     // Pre computes:
     private static Scalar SCALAR_GAMMA = new Scalar(0.99f);
     private static Scalar SCALAR_GAMMA_GAE_LAMBDA = new Scalar(0.99f * 0.95f);
@@ -520,12 +523,16 @@ public class TrainingManager {
         NoGradGuard noGrad = new NoGradGuard();
         Tensor rotationStdStep = rotationStdViews == null ? null : rotationStdViews[step];
         Tensor actionEntropyStep = actionEntropyViews == null ? null : actionEntropyViews[step];
-        MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextServerObs, nextLstmState, nextDone, null, rotationStdStep, actionEntropyStep);
-        historicalOpponents.apply(nextObs, nextServerObs, nextLstmState, nextDone, actionResult);
-        learnerMask = historicalOpponents.learnerMask();
-        try (Tensor mask = torch.tensor(learnerMask)) {
-            learnerMaskViews[step].copy_(mask);
+        MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextServerObs, nextLstmState, nextDone, null, rotationStdStep, actionEntropyStep); // TODO: rotationStdStep, actionEntropyStep
+        historicalOpponents.apply(nextObs, nextLstmState, nextDone, actionResult);
+        int[] newLearnerMask = historicalOpponents.learnerMask();
+        if (!Arrays.equals(learnerMask, newLearnerMask) || learnerMaskTensor == null) {
+            if (learnerMaskTensor != null) learnerMaskTensor.close();
+            learnerMaskTensor = torch.tensor(newLearnerMask);
+            learnerMaskTensor.retainReference();
         }
+        learnerMaskViews[step].copy_(learnerMaskTensor);
+        learnerMask = newLearnerMask;
         nextLstmState.copy_(actionResult.lstmState());
 
         try (
@@ -554,7 +561,6 @@ public class TrainingManager {
         next_obs, reward, terminations, truncations, infos = envs.step(action.cpu().numpy())
          */
 
-        float[] actionArray = new float[args.numEnvs * Action.ACTION_SPACE_SIZE];
         actionResultAction.cpu().data_ptr_float().get(actionArray);
         actionResultAction.close();
         environment.preTickStep(actionArray);

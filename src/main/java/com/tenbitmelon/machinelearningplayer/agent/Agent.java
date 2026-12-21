@@ -32,6 +32,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -268,6 +269,25 @@ public class Agent extends ServerPlayer {
     @Override
     protected void checkFallDamage(double y, boolean onGround, BlockState state, BlockPos pos) {
         doCheckFallDamage(0.0, y, 0.0, onGround);
+    }
+
+    @Override
+    public boolean hurtServer(ServerLevel level, DamageSource damageSource, float amount) {
+        if (!(damageSource.getDirectEntity() instanceof AbstractArrow)) {
+            return super.hurtServer(level, damageSource, amount);
+        }
+
+        Vec3 movementBeforeHit = getDeltaMovement();
+        boolean impulseBeforeHit = hasImpulse;
+        float blockedBeforeHit = damageBlockedThisTick;
+        boolean hurt = super.hurtServer(level, damageSource, amount);
+        if (!hurt && damageBlockedThisTick > blockedBeforeHit) {
+            // Blocked arrows can still change server velocity without sending client knockback.
+            // Agents simulate movement on the server, so discard that push but keep existing motion.
+            setDeltaMovement(movementBeforeHit);
+            hasImpulse = impulseBeforeHit;
+        }
+        return hurt;
     }
 
     @Override

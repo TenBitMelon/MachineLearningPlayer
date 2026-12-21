@@ -12,7 +12,6 @@ import org.bytedeco.pytorch.Module;
 import org.bytedeco.pytorch.global.torch;
 
 import javax.annotation.Nullable;
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,7 +20,6 @@ import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER
 import static com.tenbitmelon.machinelearningplayer.environment.Action.OFFSET_LOOK_CHANGE;
 import static com.tenbitmelon.machinelearningplayer.environment.Action.ROTATION_DEGREES_PER_UNIT;
 import static com.tenbitmelon.machinelearningplayer.environment.Action.SIZE_LOOK_CHANGE;
-import static com.tenbitmelon.machinelearningplayer.util.Utils.tensorString;
 
 public class MinecraftRL extends Module {
 
@@ -381,21 +379,29 @@ public class MinecraftRL extends Module {
             new_hidden += [h]
          */
 
-        Tensor doneAny = done.any(1);
-        TensorVector doneWhere = torch.where(doneAny);
-        Tensor doneIndices = doneWhere.get(0);
-        Tensor gt = doneIndices.gt(SCALAR_0);
-        Tensor maskedSelect = doneIndices.masked_select(gt);
-        Tensor splitIndices = maskedSelect.cpu();
-        doneAny.close();
-        doneWhere.close();
-        doneIndices.close();
-        gt.close();
-        maskedSelect.close();
+        TensorVector hiddenSegments;
+        TensorVector oneSubDoneSegments;
 
-        TensorVector hiddenSegments = torch.tensor_split(hidden, splitIndices, 0);
-        TensorVector oneSubDoneSegments = torch.tensor_split(oneSubDone, splitIndices, 0);
-        splitIndices.close();
+        if (done.size(0) == 1) {
+            hiddenSegments = new TensorVector(hidden);
+            oneSubDoneSegments = new TensorVector(oneSubDone);
+        } else {
+            Tensor doneAny = done.any(1);
+            TensorVector doneWhere = torch.where(doneAny);
+            Tensor doneIndices = doneWhere.get(0);
+            Tensor gt = doneIndices.gt(SCALAR_0);
+            Tensor maskedSelect = doneIndices.masked_select(gt);
+            Tensor splitIndices = maskedSelect.cpu();
+            doneAny.close();
+            doneWhere.close();
+            doneIndices.close();
+            gt.close();
+            maskedSelect.close();
+
+            hiddenSegments = torch.tensor_split(hidden, splitIndices, 0);
+            oneSubDoneSegments = torch.tensor_split(oneSubDone, splitIndices, 0);
+            splitIndices.close();
+        }
 
         for (int i = 0; i < hiddenSegments.size(); i++) {
             Tensor hiddenSingle = hiddenSegments.get(i); // [1, batchSize, input_size]
@@ -433,16 +439,16 @@ public class MinecraftRL extends Module {
         new_hidden = torch.flatten(torch.cat(new_hidden), 0, 1)
          */
         Tensor cat = torch.cat(newHidden);
-        Tensor newHiddenTensor = torch.flatten(cat, 0, 1); // (seqLen, batchSize, input_size) -> (seqLen * batchSize, input_size)
+        Tensor newHiddenTensor = torch.flatten(cat, 0, 1);  // (seqLen, batchSize, input_size) -> (seqLen * batchSize, input_size)
         cat.close();
         for (int i = 0; i < newHidden.size(); i++) {
             newHidden.get(i).close();
         }
         newHidden.close();
+        newHiddenTensor.retainReference();
 
         hiddenState = hiddenState.clone();
         cellState = cellState.clone();
-        newHiddenTensor.retainReference();
 
         LSTMState lstmState1 = new LSTMState(hiddenState, cellState);
         lstmState1.retainReference();
@@ -452,7 +458,7 @@ public class MinecraftRL extends Module {
         so_hidden = soNetork(serverObservation);
          */
 
-        Tensor soHiddenTensor = serverObservationTensor == null ? null : this.soNetwork.forward(serverObservationTensor); // size (B, SO_HIDDEN_SIZE)
+        Tensor soHiddenTensor = serverObservationTensor == null ? null : this.soNetwork.forward(serverObservationTensor);  // size (B, SO_HIDDEN_SIZE)
         if (soHiddenTensor != null) soHiddenTensor.retainReference();
 
         scope.close();
@@ -463,21 +469,16 @@ public class MinecraftRL extends Module {
         return new States(newHiddenTensor, soHiddenTensor, lstmState1);
     }
 
-    /**
-     * Get the value from the critic head.
-     *
-     * @param observation       Shape: (numEnvs, OBSERVATION_SPACE_SIZE)
-     * @param serverObservation Shape: (numEnvs, SERVER_OBSERVATION_SPACE_SIZE)
-     * @param lstmState         LSTM state containing hidden and cell states.
-     * @param done              Shape: (numEnvs, 1) - 1 if done, 0 otherwise.
-     * @return Shape (numEnvs, 1) - the value for each environment.
-     */
     public Tensor getValue(Tensor observation, Tensor serverObservation, LSTMState lstmState, Tensor done) {
+        try (States states = getStates(observation, serverObservation, lstmState, done)) {
+            return getValue(states);
+        }
+    }
+
+    public Tensor getValue(States states) {
         /*
         hidden, _ = self.get_states(x, lstm_state, done)
          */
-
-        States states = this.getStates(observation, serverObservation, lstmState, done);
 
         TensorVector combinedHidden = new TensorVector(states.newHiddenTensor, states.soHiddenTensor);
         Tensor criticInput = torch.cat(combinedHidden, -1);
@@ -489,26 +490,25 @@ public class MinecraftRL extends Module {
 
         criticInput.close();
         combinedHidden.close();
-        states.close();
 
         return forward;
     }
 
-    public ActionAndValue getActionAndValue(Tensor nextObs, Tensor nextServerObs, LSTMState nextLstmState, Tensor nextDone) {
-        return getActionAndValue(nextObs, nextServerObs, nextLstmState, nextDone, null);
+    ActionAndLSTM getActionAndLSTM(Tensor observation, LSTMState lstmState, Tensor done) {
+        States states = getStates(observation, null, lstmState, done);
+
+        Tensor action = getAction(states);
+
+        return new ActionAndLSTM(action, states.lstmState);
     }
 
-    public ActionAndValue getActionAndValue(Tensor observation, @Nullable Tensor serverObservation, LSTMState lstmState, Tensor done,
-                                            @Nullable Tensor action) {
-        return getActionAndValue(observation, serverObservation, lstmState, done, action, null, null);
+
+    Tensor getAction(States states) {
+        return getActionProbsEntropy(states, null, false, false, null, null).action();
     }
 
-    ActionAndValue getActionAndValue(Tensor observation, @Nullable Tensor serverObservation, LSTMState lstmState, Tensor done,
-                                     @Nullable Tensor action, @Nullable Tensor rotationStdOut, @Nullable Tensor entropyOut) {
-        /*
-        hidden, lstm_state = self.get_states(x, lstm_state, done)
-         */
-        States states = this.getStates(observation, serverObservation, lstmState, done);
+
+    ActionProbsEntropy getActionProbsEntropy(States states, @Nullable Tensor action, boolean returnProbs, boolean returnEntropy, @Nullable Tensor rotationStdOut, @Nullable Tensor entropyOut) {
         Tensor hidden = states.newHiddenTensor; // (seqLen * batchSize, input_size)
 
         PointerScope scope = new PointerScope();
@@ -552,7 +552,7 @@ public class MinecraftRL extends Module {
              Tensor bounded = torch.clamp(logits, ROTATION_LOG_STD_MIN, ROTATION_LOG_STD_MAX)) {
             continuousStds = torch.exp(bounded);
         }
-        if (rotationStdOut != null) rotationStdOut.copy_(continuousStds);
+        if (rotationStdOut != null) rotationStdOut.copy_(continuousStds); // TODO
 
         Normal continuousDist = new Normal(continuousMeans, continuousStds);
 
@@ -607,40 +607,50 @@ public class MinecraftRL extends Module {
         logprobs = x_logprob + y_logprob + rot_logprob
          */
 
-        Tensor categoricalActionsLogProbs = categoricalActionsProbs.logProb(categoricalActions);
-        Tensor continuousActionsLogProbs = continuousDist.logProb(continuousActions);
+        Tensor totalLogProbs = null;
+        if (returnProbs) {
 
-        Tensor categoricalLogProbsSum = categoricalActionsLogProbs.sum(-1);
-        Tensor continuousLogProbsSum = continuousActionsLogProbs.sum(-1);
+            Tensor categoricalActionsLogProbs = categoricalActionsProbs.logProb(categoricalActions);
+            Tensor continuousActionsLogProbs = continuousDist.logProb(continuousActions);
 
-        Tensor totalLogProbs = categoricalLogProbsSum.add(continuousLogProbsSum);
+            Tensor categoricalLogProbsSum = categoricalActionsLogProbs.sum(-1);
+            Tensor continuousLogProbsSum = continuousActionsLogProbs.sum(-1);
 
-        categoricalActionsLogProbs.close();
-        continuousActions.close();
-        categoricalLogProbsSum.close();
-        continuousLogProbsSum.close();
+            totalLogProbs = categoricalLogProbsSum.add(continuousLogProbsSum);
+
+            categoricalActionsLogProbs.close();
+            continuousActions.close();
+            categoricalLogProbsSum.close();
+            continuousLogProbsSum.close();
+
+            totalLogProbs.retainReference();
+        }
 
         /*
         entropy = x_probs.entropy() + y_probs.entropy() + rot_dist.entropy()
          */
 
-        Tensor categoricalActionEntropy = categoricalActionsProbs.entropy();
-        Tensor continuousActionEntropy = continuousDist.entropy();
+        Tensor totalEntropy = null;
+        if (returnEntropy) {
+            Tensor categoricalActionEntropy = categoricalActionsProbs.entropy();
+            Tensor continuousActionEntropy = continuousDist.entropy();
 
-        if (entropyOut != null) {
-            entropyOut.narrow(-1, 0, OFFSET_LOOK_CHANGE).copy_(categoricalActionEntropy);
-            entropyOut.narrow(-1, OFFSET_LOOK_CHANGE, SIZE_LOOK_CHANGE).copy_(continuousActionEntropy);
+            if (entropyOut != null) { // TODO
+                entropyOut.narrow(-1, 0, OFFSET_LOOK_CHANGE).copy_(categoricalActionEntropy);
+                entropyOut.narrow(-1, OFFSET_LOOK_CHANGE, SIZE_LOOK_CHANGE).copy_(continuousActionEntropy);
+            }
+            Tensor categoricalEntropySum = categoricalActionEntropy.sum(-1);
+            Tensor continuousEntropySum = continuousActionEntropy.sum(-1);
+
+            totalEntropy = categoricalEntropySum.add(continuousEntropySum);
+
+            categoricalActionEntropy.close();
+            continuousActionEntropy.close();
+            categoricalEntropySum.close();
+            continuousEntropySum.close();
+
+            totalEntropy.retainReference();
         }
-        Tensor categoricalEntropySum = categoricalActionEntropy.sum(-1);
-        Tensor continuousEntropySum = continuousActionEntropy.sum(-1);
-
-        Tensor totalEntropy = categoricalEntropySum
-            .add(continuousEntropySum);
-
-        categoricalActionEntropy.close();
-        continuousActionEntropy.close();
-        categoricalEntropySum.close();
-        continuousEntropySum.close();
 
         /*
         return (
@@ -652,39 +662,37 @@ public class MinecraftRL extends Module {
         )
          */
 
-        TensorVector combinedHidden = new TensorVector(states.newHiddenTensor, states.soHiddenTensor);
-        Tensor criticInput = torch.cat(combinedHidden, -1);
-
-        Tensor value = this.critic.forward(criticInput);
-
-        criticInput.close();
-        combinedHidden.close();
-
         categoricalActionsProbs.close();
         continuousDist.close();
         categoricalActions.close();
         continuousActions.close();
 
         action.retainReference();
-        totalLogProbs.retainReference();
-        totalEntropy.retainReference();
-        value.retainReference();
 
         scope.close();
 
-        // states.close();
-        states.newHiddenTensor.close();
-        states.soHiddenTensor.close();
-        hidden.close();
-
-        return new ActionAndValue(
+        return new ActionProbsEntropy(
             action,
             totalLogProbs,
-            totalEntropy,
-            value,
-            states.lstmState
+            totalEntropy
         );
     }
+
+    ActionAndValue getActionAndValue(Tensor observation, Tensor serverObservation, LSTMState lstmState, Tensor done, @Nullable Tensor action) {
+        return getActionAndValue(observation, serverObservation, lstmState, done, action, null, null);
+    }
+
+    ActionAndValue getActionAndValue(Tensor observation, Tensor serverObservation, LSTMState lstmState, Tensor done, @Nullable Tensor action, @Nullable Tensor rotationStdOut, @Nullable Tensor entropyOut) {
+        States states = getStates(observation, serverObservation, lstmState, done);
+
+        ActionProbsEntropy actionProbsEntropy = getActionProbsEntropy(states, action, true, true, rotationStdOut, entropyOut);
+        Tensor value = getValue(states);
+
+        states.closeHidden();
+
+        return new ActionAndValue(actionProbsEntropy.action, actionProbsEntropy.totalLogProbs, actionProbsEntropy.totalEntropy, value, states.lstmState);
+    }
+
 
     public long getLSTMLayers() {
         return this.lstm.options().num_layers().get();
@@ -825,12 +833,18 @@ public class MinecraftRL extends Module {
      * @param soHiddenTensor  Shape (numEnvs, SO_HIDDEN_SIZE), or null when no server observation was provided.
      * @param lstmState       The LSTM state after processing the observation.
      */
-    public record States(Tensor newHiddenTensor, Tensor soHiddenTensor, LSTMState lstmState) implements AutoCloseable {
+    public record States(@Nullable Tensor newHiddenTensor, @Nullable Tensor soHiddenTensor,
+                         LSTMState lstmState) implements AutoCloseable {
         @Override
         public void close() {
-            newHiddenTensor.close();
+            if (newHiddenTensor != null) newHiddenTensor.close();
             if (soHiddenTensor != null) soHiddenTensor.close();
             lstmState.close();
+        }
+
+        public void closeHidden() {
+            if (newHiddenTensor != null) newHiddenTensor.close();
+            if (soHiddenTensor != null) soHiddenTensor.close();
         }
     }
 
@@ -851,6 +865,37 @@ public class MinecraftRL extends Module {
             totalLogProbs.close();
             totalEntropy.close();
             value.close();
+            lstmState.close();
+        }
+    }
+
+    /**
+     * Holds the action, total log probabilities, total entropy.
+     *
+     * @param action        The action tensor.
+     * @param totalLogProbs The total log probabilities of the action.
+     * @param totalEntropy  The total entropy of the action distribution.
+     */
+    public record ActionProbsEntropy(Tensor action, @Nullable Tensor totalLogProbs,
+                                     @Nullable Tensor totalEntropy) implements AutoCloseable {
+        @Override
+        public void close() {
+            action.close();
+            if (totalLogProbs != null) totalLogProbs.close();
+            if (totalEntropy != null) totalEntropy.close();
+        }
+    }
+
+    /**
+     * Holds the action and LSTM state.
+     *
+     * @param action    The action tensor.
+     * @param lstmState The LSTM state after processing the observation.
+     */
+    public record ActionAndLSTM(Tensor action, LSTMState lstmState) implements AutoCloseable {
+        @Override
+        public void close() {
+            action.close();
             lstmState.close();
         }
     }

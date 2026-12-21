@@ -1,11 +1,17 @@
 package com.tenbitmelon.machinelearningplayer.util.distributions;
 
+import org.bytedeco.pytorch.LongOptional;
 import org.bytedeco.pytorch.NoGradGuard;
 import org.bytedeco.pytorch.Scalar;
 import org.bytedeco.pytorch.Tensor;
 import org.bytedeco.pytorch.global.torch;
 
 public class Normal implements AutoCloseable {
+
+    public static final Scalar SCALAR_2 = new Scalar(2);
+    public static final Scalar SCALAR_05 = new Scalar(0.5);
+    public static final Scalar SCALAR_halflog2pi = new Scalar(0.5 * Math.log(2 * Math.PI));
+    
     //     Args:
     //         loc (float or Tensor): mean of the distribution (often referred to as mu)
     //         scale (float or Tensor): standard deviation of the distribution
@@ -29,20 +35,12 @@ public class Normal implements AutoCloseable {
         this.batch_shape = loc.shape();
     }
 
-    /*
-    def sample(self, sample_shape=torch.Size()):
-        shape = self._extended_shape(sample_shape) // torch.Size(sample_shape + self._batch_shape + self._event_shape)
-        with torch.no_grad():
-            return torch.normal(self.loc.expand(shape), self.scale.expand(shape))
-     */
     public Tensor sample() {
-        try (NoGradGuard noGrad = new NoGradGuard()) {
-            Tensor expandedLoc = this.loc.expand(batch_shape);
-            Tensor expandedScale = this.scale.expand(batch_shape);
-            Tensor sample = torch.normal(expandedLoc, expandedScale);
-            expandedLoc.close();
-            expandedScale.close();
-            return sample;
+        try (NoGradGuard noGrad = new NoGradGuard();
+             Tensor expandedLoc = this.loc.expand(batch_shape);
+             Tensor expandedScale = this.scale.expand(batch_shape);
+             Tensor noise = torch.randn_like(expandedLoc)) {
+            return torch.addcmul(expandedLoc, noise, expandedScale);
         }
     }
 
@@ -68,7 +66,7 @@ public class Normal implements AutoCloseable {
         Tensor logScale = scale.log();
         Tensor diff = value.sub(loc);
         Tensor squared = diff.square();
-        Tensor doubledVar = var.mul(new Scalar(2));
+        Tensor doubledVar = var.mul(SCALAR_2);
         Tensor div = squared.div(doubledVar);
         double log = Math.log(Math.sqrt(2.0 * Math.PI));
         Tensor negDiv = div.neg();
@@ -93,8 +91,8 @@ public class Normal implements AutoCloseable {
 
     public Tensor entropy() {
         Tensor logScale = torch.log(scale);
-        Tensor shifted = logScale.add(new Scalar(0.5));
-        Tensor entropy = shifted.add(new Scalar(0.5 * Math.log(2 * Math.PI)));
+        Tensor shifted = logScale.add(SCALAR_05);
+        Tensor entropy = shifted.add(SCALAR_halflog2pi);
         logScale.close();
         shifted.close();
         return entropy;

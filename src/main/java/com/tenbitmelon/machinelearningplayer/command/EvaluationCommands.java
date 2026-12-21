@@ -10,6 +10,7 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.MachineLearningPlayer;
+import com.tenbitmelon.machinelearningplayer.agent.Agent;
 import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.models.EvaluationCatalog;
 import com.tenbitmelon.machinelearningplayer.models.EvaluationManager;
@@ -17,13 +18,20 @@ import com.tenbitmelon.machinelearningplayer.models.TrainingManager;
 import io.papermc.paper.adventure.providers.ClickCallbackProviderImpl;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
+import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
+import io.papermc.paper.command.brigadier.argument.resolvers.selector.EntitySelectorArgumentResolver;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
+import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.world.entity.LivingEntity;
+import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
+import org.bukkit.craftbukkit.entity.CraftEntity;
+import org.bukkit.entity.Entity;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -113,20 +121,51 @@ public final class EvaluationCommands {
                                     ctx.getSource().getSender().sendMessage(Component.text(e.getMessage()));
                                     return 0;
                                 }
-                            })))))
+                            }))
+                    )))
             .then(Commands.literal("solo")
                 .requires(commandSourceStack -> CURRENT_MODE == MachineLearningPlayer.Mode.EVALUATION)
                 .then(Commands.argument("alias", StringArgumentType.word()).suggests(loaded)
-                    .then(Commands.argument("episodes", IntegerArgumentType.integer(1)).executes(ctx -> {
-                        try {
-                            EvaluationManager.startMatch(ctx.getArgument("alias", String.class), null, ctx.getArgument("episodes", Integer.class));
-                            ctx.getSource().getSender().sendMessage(EvaluationManager.getDetailedEvaluationSummary());
+                    .then(Commands.argument("episodes", IntegerArgumentType.integer(1))
+                        .executes(ctx -> {
+                            try {
+                                EvaluationManager.startMatch(ctx.getArgument("alias", String.class), null, ctx.getArgument("episodes", Integer.class));
+                                ctx.getSource().getSender().sendMessage(EvaluationManager.getDetailedEvaluationSummary());
+                                return Command.SINGLE_SUCCESS;
+                            } catch (IllegalArgumentException | IllegalStateException e) {
+                                ctx.getSource().getSender().sendMessage(Component.text(e.getMessage()));
+                                return 0;
+                            }
+                        })
+                    )
+                ))
+            .then(Commands.literal("target")
+                .requires(commandSourceStack -> CURRENT_MODE == MachineLearningPlayer.Mode.EVALUATION)
+                .then(Commands.argument("target", ArgumentTypes.entity())
+                    .executes(ctx -> {
+                            EntitySelectorArgumentResolver resolver = ctx.getArgument("target", EntitySelectorArgumentResolver.class);
+                            Entity target = resolver.resolve(ctx.getSource()).getFirst();
+                            if (target == null) {
+                                ctx.getSource().getSender().sendMessage(Component.text("Target not found."));
+                                return 0;
+                            }
+                            net.minecraft.world.entity.Entity handle = ((CraftEntity) target).getHandle();
+                            if (!(handle instanceof LivingEntity)) {
+                                ctx.getSource().getSender().sendMessage(Component.text("Target is not a living entity."));
+                                return 0;
+                            }
+
+                            try {
+                                EvaluationManager.setTarget((LivingEntity) handle);
+                                ctx.getSource().getSender().sendMessage(Component.text("Set evaluation target to " + handle.getName()));
+                            } catch (IllegalStateException | IllegalArgumentException e) {
+                                ctx.getSource().getSender().sendMessage(Component.text(e.getMessage()));
+                            }
                             return Command.SINGLE_SUCCESS;
-                        } catch (IllegalArgumentException | IllegalStateException e) {
-                            ctx.getSource().getSender().sendMessage(Component.text(e.getMessage()));
-                            return 0;
                         }
-                    }))))
+                    )
+                )
+            )
             .then(Commands.literal("run")
                 .requires(commandSourceStack -> CURRENT_MODE == MachineLearningPlayer.Mode.EVALUATION)
                 .executes(ctx -> {

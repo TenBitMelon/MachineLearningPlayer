@@ -231,7 +231,7 @@ public final class EvaluationManager {
         status = "Match " + id;
     }
 
-    public static void setTarget(LivingEntity target) throws IOException {
+    public static void setTarget(LivingEntity target) {
         requireSetup();
 
         if ((first == null && soloSelection == null) || second != null)
@@ -470,9 +470,8 @@ public final class EvaluationManager {
                 Tensor obs = obsCpu.to(device, torch.ScalarType.Float);
                 TensorOptions options = new TensorOptions(device);
                 Tensor done = torch.zeros(new long[]{1}, options);
-                Tensor server = torch.zeros(new long[]{1, ServerObservation.SERVER_OBSERVATION_SPACE_SIZE}, options);
 
-                MinecraftRL.ActionAndValue result = loaded.model().getActionAndValue(obs, server, state, done);
+                MinecraftRL.ActionAndLSTM result = loaded.model().getActionAndLSTM(obs, state, done);
                 Tensor action = result.action().cpu();
 
                 state.copy_(result.lstmState());
@@ -481,7 +480,6 @@ public final class EvaluationManager {
 
                 action.close();
                 result.close();
-                server.close();
                 done.close();
                 options.close();
                 obs.close();
