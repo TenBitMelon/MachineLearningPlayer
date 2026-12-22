@@ -57,16 +57,15 @@ public class MinecraftEnvironment implements Listener {
     public final int posX;
     public final int posZ;
     public final int environmentId;
-    private final int[][] heightMap = new int[32][32];
     private final ArrayList<Entity> allProjectiles = new ArrayList<>();
     public Agent agent;
     public LivingEntity targetEntity;
     public Action lastAction;
+    private int[][] heightMap;
     private ExperimentConfig args;
     private int episode;
     private LoggedStatistics events = new LoggedStatistics();
     private MinecraftEnvironment targetEnvironment;
-    private double terrainScale = 1f;
     // TextWindow environmentLog;
     private int currentStep = 0;
     private float lastKnownMyHealth = 0.0f;
@@ -78,36 +77,52 @@ public class MinecraftEnvironment implements Listener {
     private boolean hitTargetWithArrow = false;
 
     public MinecraftEnvironment(ExperimentConfig args) {
+        this(args, null);
+    }
+
+    public MinecraftEnvironment(ExperimentConfig args, MinecraftEnvironment partner) {
         this.args = args;
         this.environmentId = nextEnvironmentId++;
 
         int[] coords = szudzikUnpairing(this.environmentId / 2);
         int[] maxCoords = szudzikUnpairing(args.numEnvs / 2 - 1);
 
-        generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 1);
-        generateFloorForChunk(coords[0] * 2, 2, coords[1] * 2, 1);
-        generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 2);
-        generateFloorForChunk(coords[0] * 2, 2, coords[1] * 2, 2);
-
-        if (coords[0] == 0) {
-            generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 1, WEST);
-            generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 2, WEST);
-        }
-        if (coords[1] == 0) {
-            generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 1, NORTH);
-            generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 1, NORTH);
-        }
-        if (coords[0] == maxCoords[0]) {
-            generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 1, EAST);
-            generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 2, EAST);
-        }
-        if (coords[1] == maxCoords[1]) {
-            generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 2, SOUTH);
-            generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 2, SOUTH);
-        }
-
         this.posX = (coords[0] * 2 + 1) * 16;
         this.posZ = (coords[1] * 2 + 1) * 16;
+
+        for (int i = 1; i <= 2; i++) {
+            for (int j = 1; j <= 2; j++) {
+                Chunk chunk = WORLD.getChunkAt(coords[0] * 2 + i, coords[1] * 2 + j);
+                chunk.load();
+                chunk.setForceLoaded(true);
+            }
+        }
+
+        if (partner != null) {
+            if (partner.posX != posX || partner.posZ != posZ) {
+                throw new IllegalArgumentException("Partners must occupy the same arena");
+            }
+            heightMap = partner.heightMap;
+        } else {
+            heightMap = new int[32][32];
+            generateFloor();
+            if (coords[0] == 0) {
+                generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 1, WEST);
+                generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 2, WEST);
+            }
+            if (coords[1] == 0) {
+                generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 1, NORTH);
+                generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 1, NORTH);
+            }
+            if (coords[0] == maxCoords[0]) {
+                generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 1, EAST);
+                generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 2, EAST);
+            }
+            if (coords[1] == maxCoords[1]) {
+                generateWallForChunk(coords[0] * 2, 1, coords[1] * 2, 2, SOUTH);
+                generateWallForChunk(coords[0] * 2, 2, coords[1] * 2, 2, SOUTH);
+            }
+        }
         double centerX = (coords[0] * 2 + 2) * 16.0;
         double centerZ = (coords[1] * 2 + 2) * 16.0;
 
@@ -149,10 +164,18 @@ public class MinecraftEnvironment implements Listener {
         return Math.clamp(entity.getTicksUsingItem() / (float) BowItem.MAX_DRAW_DURATION, 0f, 1f);
     }
 
-    public void generateFloorForChunk(int chunkX, int xChunkOffset, int chunkZ, int zChunkOffset) {
-        Chunk chunk = WORLD.getChunkAt(chunkX + xChunkOffset, chunkZ + zChunkOffset);
-        chunk.load();
-        chunk.setForceLoaded(true);
+    private void generateFloor() {
+        int[][] newHeight = new int[32][32];
+        generateFloorForChunk(newHeight, 0, 0);
+        generateFloorForChunk(newHeight, 16, 0);
+        generateFloorForChunk(newHeight, 0, 16);
+        generateFloorForChunk(newHeight, 16, 16);
+
+        double maxScale = (CURRENT_MODE == MachineLearningPlayer.Mode.TRAINING)
+            ? Curriculum.interpolate(TrainingManager.iteration / 30, 0, 10, 0f, 1f) : 1;
+        double scale = Math.random() * maxScale;
+
+        // Add modifiers
 
         int i = (int) (Math.random() * 15);
         Material randomConcrete = new Material[]{
@@ -190,29 +213,46 @@ public class MinecraftEnvironment implements Listener {
             Material.RED_WOOL
         }[i];
 
-        int startX = chunk.getX() * 16;
-        int startZ = chunk.getZ() * 16;
+        int[] coords = szudzikUnpairing(this.environmentId / 2);
+        int startX = (coords[0] * 2 + 1) * 16;
+        int startZ = (coords[1] * 2 + 1) * 16;
 
-        int currChunkId = szudzikPairing(chunk.getX(), chunk.getZ());
-        int posXChunkId = szudzikPairing(chunk.getX() + 1, chunk.getZ());
-        int posZChunkId = szudzikPairing(chunk.getX(), chunk.getZ() + 1);
-        int posXZChunkId = szudzikPairing(chunk.getX() + 1, chunk.getZ() + 1);
+        for (int x = 0; x < 32; x++) {
+            for (int z = 0; z < 32; z++) {
+                int scaledHeight = (int) (newHeight[x][z] * scale);
+                int worldX = startX + x;
+                int worldZ = startZ + z;
+
+                for (int y = -16; y < 64; y++) {
+                    if (y < scaledHeight) {
+                        WORLD.getBlockAt(worldX, y, worldZ).setType(Material.BARRIER);
+                    } else if (y == scaledHeight) {
+                        int gridX = worldX / 2;
+                        int gridZ = worldZ / 2;
+                        boolean isConcreteSquare = (gridX + gridZ) % 2 == 0;
+
+                        WORLD.getBlockAt(worldX, y, worldZ).setType(isConcreteSquare ? randomConcrete : randomWool);
+                    } else {
+                        WORLD.getBlockAt(worldX, y, worldZ).setType(Material.AIR);
+                    }
+                }
+            }
+        }
+    }
+
+    private void generateFloorForChunk(int[][] next, int startX, int startZ) {
         int salt = Bukkit.getCurrentTick();
-
-        double heightA = hashInt(currChunkId + salt) * 8 * terrainScale;
-        double heightB = hashInt(posXChunkId + salt) * 8 * terrainScale;
-        double heightC = hashInt(posZChunkId + salt) * 8 * terrainScale;
-        double heightD = hashInt(posXZChunkId + salt) * 8 * terrainScale;
+        double heightA = hashInt(1 + salt) * 8;
+        double heightB = hashInt(2 + salt) * 8;
+        double heightC = hashInt(3 + salt) * 8;
+        double heightD = hashInt(4 + salt) * 8;
+        boolean transpose = Math.random() > 0.5;
 
         double area = 128.0;
 
         for (int offsetX = 0; offsetX < 16; offsetX++) {
             for (int offsetZ = 0; offsetZ < 16; offsetZ++) {
-                int worldX = startX + offsetX;
-                int worldZ = startZ + offsetZ;
-
                 int baseY;
-
                 if (offsetX + offsetZ >= 16) {
                     // BDC side
                     double areaBPD = 16.0 * (16 - offsetX) / 2.0;
@@ -240,21 +280,9 @@ public class MinecraftEnvironment implements Listener {
                     baseY = (int) heightAtP;
                 }
 
-                heightMap[(xChunkOffset - 1) * 16 + offsetX][(zChunkOffset - 1) * 16 + offsetZ] = baseY;
-
-                for (int y = -16; y < 64; y++) {
-                    if (y < baseY) {
-                        WORLD.getBlockAt(worldX, y, worldZ).setType(Material.BARRIER);
-                    } else if (y == baseY) {
-                        int gridX = offsetX / 2;
-                        int gridZ = offsetZ / 2;
-                        boolean isConcreteSquare = (gridX + gridZ) % 2 == 0;
-
-                        WORLD.getBlockAt(worldX, y, worldZ).setType(isConcreteSquare ? randomConcrete : randomWool);
-                    } else {
-                        WORLD.getBlockAt(worldX, y, worldZ).setType(Material.AIR);
-                    }
-                }
+                int x = startX + offsetX;
+                int z = startZ + offsetZ;
+                next[transpose ? z : x][transpose ? x : z] = baseY;
             }
         }
     }
@@ -407,6 +435,7 @@ public class MinecraftEnvironment implements Listener {
     }
 
     public void reset() {
+        generateFloor();
         resetAgent(0);
     }
 
@@ -414,6 +443,7 @@ public class MinecraftEnvironment implements Listener {
         if (heightMap != partner.heightMap || partner == this) {
             throw new IllegalArgumentException("Expected two agents in the same arena");
         }
+        generateFloor();
         resetAgent(initialStep);
         partner.resetAgent(initialStep);
     }
@@ -438,16 +468,6 @@ public class MinecraftEnvironment implements Listener {
 
             yawDeviation = Curriculum.interpolate(TrainingManager.iteration, 0, 1000, 20.0, 180.0);
 
-            double newTerrainScale = Curriculum.interpolate(TrainingManager.iteration / 30, 0, 10, 0f, 1f);
-            if (newTerrainScale != terrainScale) {
-                terrainScale = newTerrainScale;
-
-                int[] coords = szudzikUnpairing(this.environmentId / 2);
-                generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 1);
-                generateFloorForChunk(coords[0] * 2, 2, coords[1] * 2, 1);
-                generateFloorForChunk(coords[0] * 2, 1, coords[1] * 2, 2);
-                generateFloorForChunk(coords[0] * 2, 2, coords[1] * 2, 2);
-            }
         }
 
         double[] point = getRandomPointInCircle(minRadius, maxRadius);

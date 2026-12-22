@@ -36,7 +36,7 @@ java -javaagent:agents/mlp-server-agent.jar=recipes,advancements,shape-warmup -j
 | `lazy-diagnostics`   | Skip the dummy crash-report preload                                                                                                      |
 | `lazy-datafixer`     | Disable schema validation/optimization and defer the real migration engine                                                               |
 | `no-legacy-mappings` | Avoid the legacy mapping cache                                                                                                           |
-| `lighting`           | Skip light/occlusion cache calculations and skylight/block-light propagation                                                             |
+| `lighting`           | Skip light/occlusion cache calculations, lighting update queues and propagation                                                          |
 | `support-cache`      | Compute face-support queries on demand                                                                                                   |
 | `block-updates`      | Suppress scheduled block callbacks, block events, block entity ticks, neighbor notifications and shape propagation                       |
 | `fluids`             | Removes scheduled fluid ticks                                                                                                            |

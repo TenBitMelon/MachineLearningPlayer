@@ -72,6 +72,9 @@ final class OptimizerTransformer implements ClassFileTransformer {
         r.add(new Rule("lighting", star + "StarLightInterface", "getBlockLightEngine", "()L" + star + "BlockStarLightEngine;", "null"));
         r.add(new Rule("lighting", star + "StarLightInterface", "releaseSkyLightEngine", "(L" + star + "SkyStarLightEngine;)V", "void"));
         r.add(new Rule("lighting", star + "StarLightInterface", "releaseBlockLightEngine", "(L" + star + "BlockStarLightEngine;)V", "void"));
+        r.add(new Rule("lighting", star + "StarLightInterface", "blockChange", "(L" + MC + "core/BlockPos;)L" + star + "StarLightInterface$LightQueue$ChunkTasks;", "null"));
+        r.add(new Rule("lighting", star + "StarLightInterface", "sectionChange", "(L" + MC + "core/SectionPos;Z)L" + star + "StarLightInterface$LightQueue$ChunkTasks;", "null"));
+        r.add(new Rule("lighting", MC + "network/protocol/game/ClientboundLightUpdatePacketData", "prepareSectionData", "(L" + MC + "world/level/ChunkPos;L" + MC + "world/level/lighting/LevelLightEngine;L" + MC + "world/level/LightLayer;ILjava/util/BitSet;Ljava/util/BitSet;Ljava/util/List;)V", "fullSkylight"));
         r.add(new Rule("lighting", MC + "server/level/ThreadedLevelLightEngine", "checkBlock", "(L" + MC + "core/BlockPos;)V", "void"));
         r.add(new Rule("lighting", MC + "server/level/ThreadedLevelLightEngine", "updateSectionStatus", "(L" + MC + "core/SectionPos;Z)V", "void"));
         r.add(new Rule("fluids", level, "tickFluid", "(L" + MC + "core/BlockPos;L" + MC + "world/level/material/Fluid;)V", "void"));
@@ -99,6 +102,33 @@ final class OptimizerTransformer implements ClassFileTransformer {
         method.invisibleLocalVariableAnnotations = null;
 
         switch (body) {
+            case "fullSkylight" -> {
+                // The constructor retains section selection and ordering, including both
+                // boundary sections. Never consult stored light or schedule propagation.
+                Label blockLight = new Label();
+                method.visitVarInsn(Opcodes.ALOAD, 3);
+                method.visitFieldInsn(Opcodes.GETSTATIC, MC + "world/level/LightLayer", "SKY", "L" + MC + "world/level/LightLayer;");
+                method.visitJumpInsn(Opcodes.IF_ACMPNE, blockLight);
+                method.visitVarInsn(Opcodes.ALOAD, 5);
+                method.visitVarInsn(Opcodes.ILOAD, 4);
+                method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/util/BitSet", "set", "(I)V", false);
+                method.visitVarInsn(Opcodes.ALOAD, 7);
+                method.visitTypeInsn(Opcodes.NEW, MC + "world/level/chunk/DataLayer");
+                method.visitInsn(Opcodes.DUP);
+                method.visitIntInsn(Opcodes.BIPUSH, 15);
+                method.visitMethodInsn(Opcodes.INVOKESPECIAL, MC + "world/level/chunk/DataLayer", "<init>", "(I)V", false);
+                method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, MC + "world/level/chunk/DataLayer", "getData", "()[B", false);
+                method.visitMethodInsn(Opcodes.INVOKEINTERFACE, "java/util/List", "add", "(Ljava/lang/Object;)Z", true);
+                method.visitInsn(Opcodes.POP);
+                method.visitInsn(Opcodes.RETURN);
+                method.visitLabel(blockLight);
+                method.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
+                // Explicit zero block light also clears stale light from saved chunks.
+                method.visitVarInsn(Opcodes.ALOAD, 6);
+                method.visitVarInsn(Opcodes.ILOAD, 4);
+                method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/util/BitSet", "set", "(I)V", false);
+                method.visitInsn(Opcodes.RETURN);
+            }
             case "recipes" -> {
                 method.visitMethodInsn(Opcodes.INVOKESTATIC, "java/util/List", "of", "()Ljava/util/List;", true);
                 method.visitMethodInsn(Opcodes.INVOKESTATIC, MC + "world/item/crafting/RecipeMap", "create", "(Ljava/lang/Iterable;)L" + MC + "world/item/crafting/RecipeMap;", false);
