@@ -125,7 +125,7 @@ public class MinecraftEnvironment implements Listener {
         completableFuture.whenComplete((agent, throwable) -> {
             if (throwable == null) {
                 this.agent = agent;
-                if (targetEntity != null) this.reset();
+                if (targetEntity != null) resetAgent(0);
             }
         });
 
@@ -335,6 +335,7 @@ public class MinecraftEnvironment implements Listener {
         boolean opponentSprinting = targetEntity.isSprinting();
         boolean opponentSneaking = targetEntity.isCrouching();
         boolean opponentOnGround = targetEntity.onGround();
+        boolean opponentShieldUsing = targetEntity.isUsingItem() && targetEntity.getUseItem().is(Items.SHIELD);
 
         float opponentInvulnerability = targetEntity.invulnerableTime / 20.0f;
 
@@ -395,6 +396,7 @@ public class MinecraftEnvironment implements Listener {
             opponentSneaking,
             opponentOnGround,
             opponentInvulnerability,
+            opponentShieldUsing,
             localHeightMap,
             lastAction
         );
@@ -405,10 +407,18 @@ public class MinecraftEnvironment implements Listener {
     }
 
     public void reset() {
-        reset(0);
+        resetAgent(0);
     }
 
-    public void reset(int initialStep) {
+    public void resetPair(MinecraftEnvironment partner, int initialStep) {
+        if (heightMap != partner.heightMap || partner == this) {
+            throw new IllegalArgumentException("Expected two agents in the same arena");
+        }
+        resetAgent(initialStep);
+        partner.resetAgent(initialStep);
+    }
+
+    private void resetAgent(int initialStep) {
         if (initialStep < 0 || initialStep > Math.max(0, args.maxEnvironmentSteps)) {
             throw new IllegalArgumentException("Initial episode step must be within the episode limit");
         }
@@ -440,16 +450,11 @@ public class MinecraftEnvironment implements Listener {
             }
         }
 
-
-        double[] randomPointInCircle = getRandomPointInCircle(minRadius, maxRadius);
-        int[] randomPointInCircleInt = {(int) randomPointInCircle[0], (int) randomPointInCircle[1]};
-        int height;
-        if ((randomPointInCircleInt[0] + 16) < 0 || (randomPointInCircleInt[0] + 16) >= 32 || (randomPointInCircleInt[1] + 16) < 0 || (randomPointInCircleInt[1] + 16) >= 32) {
-            height = 8;
-        } else {
-            height = heightMap[16 + randomPointInCircleInt[0]][16 + randomPointInCircleInt[1]];
-        }
-        Vec3 agentLocation = centerPosition.add(randomPointInCircle[0], height + 1.0, randomPointInCircle[1]);
+        double[] point = getRandomPointInCircle(minRadius, maxRadius);
+        int x = (int) Math.floor(point[0]);
+        int z = (int) Math.floor(point[1]);
+        int height = heightMap[16 + x][16 + z];
+        Vec3 agentLocation = centerPosition.add(x + 0.5, height + 1.0, z + 0.5);
 
         this.agent.reset(agentLocation, yawDeviation);
 
@@ -588,7 +593,7 @@ public class MinecraftEnvironment implements Listener {
             reward += rewards.arrowFired;
         }
 
-        float proximityCurriculumFade = args.proximityFactor(TrainingManager.iteration + (args.startingCheckpoint == null ? 0 : args.startingCheckpoint));
+        float proximityCurriculumFade = args.proximityFactor(TrainingManager.iteration);
         reward += rewards.distanceReward(distanceTo, lastSlotSelected) * proximityCurriculumFade;
         reward += rewards.deltaDistance * deltaDistance * proximityCurriculumFade;
 
@@ -598,6 +603,9 @@ public class MinecraftEnvironment implements Listener {
         // Reward aiming at target
         float targetLooking = (float) targetAimCosine();
         float aimReward = (float) (rewards.lookingAtTarget * Math.pow(targetLooking, 3));
+        if (aimReward > 0.0f) {
+            aimReward *= (float) Curriculum.interpolate(TrainingManager.iteration, 0, 500, 1.0, 0.0);
+        }
         reward += aimReward;
         stats.aim(targetLooking, aimReward);
 

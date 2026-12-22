@@ -97,11 +97,14 @@ public class ExperimentConfig {
      */
     public int batchSize = numEnvs * numSteps;
     /**
-     * The number of iterations to run. One iteration is numEnvs * numSteps steps.
+     * The total number of training iterations to complete.
+     * When starting from a checkpoint, will train from starting checkpoint to this number.
+     * One iteration is numEnvs * numSteps steps.
      */
     public int numIterations = 10000;
     /**
      * The checkpoint to start from.
+     * Training resumes at the following iteration; null starts at iteration 1.
      */
     @Nullable
     public Integer startingCheckpoint = null;
@@ -190,6 +193,10 @@ public class ExperimentConfig {
         } catch (IOException e) {
             throw new RuntimeException("Failed to read the configuration file: " + filePath, e);
         }
+    }
+
+    public int firstTrainingIteration() {
+        return (startingCheckpoint == null ? 0 : startingCheckpoint) + 1;
     }
 
     public void save() {

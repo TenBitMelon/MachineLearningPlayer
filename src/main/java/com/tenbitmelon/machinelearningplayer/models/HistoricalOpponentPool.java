@@ -60,7 +60,7 @@ public final class HistoricalOpponentPool implements AutoCloseable {
                 throw new IllegalStateException("Cannot read opponent snapshot archive", e);
             }
         }
-        introducePending(1);
+        introducePending(args.firstTrainingIteration());
     }
 
     private static long snapshotIteration(Path path) {

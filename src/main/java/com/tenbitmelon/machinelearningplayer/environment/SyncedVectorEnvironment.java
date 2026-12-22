@@ -33,7 +33,7 @@ public class SyncedVectorEnvironment {
 
         this.environments = new MinecraftEnvironment[numEnvs];
         for (int i = 0; i < numEnvs; i++) {
-            environments[i] = new MinecraftEnvironment(args);
+            environments[i] = new MinecraftEnvironment(args, i % 2 == 0 ? null : environments[i - 1]);
             if (i % 2 == 1) {
                 environments[i].setTarget(environments[i - 1]);
                 environments[i - 1].setTarget(environments[i]);
@@ -55,8 +55,7 @@ public class SyncedVectorEnvironment {
             int initialStep = firstReset
                 ? ThreadLocalRandom.current().nextInt(Math.max(1, args.maxEnvironmentSteps))
                 : 0;
-            environments[i].reset(initialStep);
-            environments[i + 1].reset(initialStep);
+            environments[i].resetPair(environments[i + 1], initialStep);
         }
         firstReset = false;
         for (int i = 0; i < numEnvs; i++) {
@@ -146,10 +145,11 @@ public class SyncedVectorEnvironment {
 
         for (int i = 0; i < numEnvs; i += 2) {
             if (terminated[i] || truncated[i]) {
-                environments[i].reset();
-                environments[i + 1].reset();
+                environments[i].resetPair(environments[i + 1], 0);
                 observations[i] = environments[i].getObservation();
                 observations[i + 1] = environments[i + 1].getObservation();
+                serverObservations[i] = environments[i].getServerObservation();
+                serverObservations[i + 1] = environments[i + 1].getServerObservation();
             }
         }
 

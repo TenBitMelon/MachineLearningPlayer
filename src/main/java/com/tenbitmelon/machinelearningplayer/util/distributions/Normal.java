@@ -1,6 +1,5 @@
 package com.tenbitmelon.machinelearningplayer.util.distributions;
 
-import org.bytedeco.pytorch.LongOptional;
 import org.bytedeco.pytorch.NoGradGuard;
 import org.bytedeco.pytorch.Scalar;
 import org.bytedeco.pytorch.Tensor;
@@ -8,10 +7,10 @@ import org.bytedeco.pytorch.global.torch;
 
 public class Normal implements AutoCloseable {
 
-    public static final Scalar SCALAR_2 = new Scalar(2);
-    public static final Scalar SCALAR_05 = new Scalar(0.5);
-    public static final Scalar SCALAR_halflog2pi = new Scalar(0.5 * Math.log(2 * Math.PI));
-    
+    public static final Scalar SCALAR_2 = new Scalar(2).retainReference();
+    public static final Scalar SCALAR_05 = new Scalar(0.5).retainReference();
+    public static final Scalar SCALAR_halflog2pi = new Scalar(0.5 * Math.log(2 * Math.PI)).retainReference();
+
     //     Args:
     //         loc (float or Tensor): mean of the distribution (often referred to as mu)
     //         scale (float or Tensor): standard deviation of the distribution

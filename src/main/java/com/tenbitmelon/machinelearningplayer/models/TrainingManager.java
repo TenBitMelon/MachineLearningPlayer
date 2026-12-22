@@ -153,6 +153,7 @@ public class TrainingManager {
 
         model = new MinecraftRL(args, device);
         model.loadCheckpoint(args.startingCheckpoint);
+        iteration = args.firstTrainingIteration();
         model.to(device, false);
         modelParameters = model.parameters();
         environment = new SyncedVectorEnvironment(args);
@@ -444,7 +445,7 @@ public class TrainingManager {
 
         iterationStartTime = System.currentTimeMillis();
 
-        if (iteration >= args.numIterations + 1) {
+        if (iteration > args.numIterations) {
             LOGGER.info("Maximum iterations reached. Stopping training.");
             runTraining = false;
             leakLogger.close();
@@ -453,8 +454,7 @@ public class TrainingManager {
         }
 
         leakLogger.iterStart(iteration);
-        int progress = iteration + (args.startingCheckpoint == null ? 0 : args.startingCheckpoint);
-        logMap.put("curriculum_distance_factor", args.proximityFactor(progress));
+        logMap.put("curriculum_distance_factor", args.proximityFactor(iteration));
 
         episodes.reset();
         accumulatedStatistics = new LoggedStatistics();
@@ -1269,7 +1269,7 @@ public class TrainingManager {
                 logMap.put("javacpp_pointer_count", Pointer.totalCount());
                 logMap.put("java_heap_used", heapUsed);
 
-                logMap.put("iteration", iteration + (args.startingCheckpoint == null ? 0 : args.startingCheckpoint));
+                logMap.put("iteration", iteration);
                 trainingLogger.logStep(logMap);
                 // long gpuMemUsedNvidia,
                 // long gpuMemTotalNvidia,
@@ -1321,17 +1321,16 @@ public class TrainingManager {
             leakLogger.iterEnd(iteration);
         }
 
-        int completedIteration = iteration + (args.startingCheckpoint == null ? 0 : args.startingCheckpoint);
         try {
-            historicalOpponents.logResults(trainingLogger, completedIteration);
+            historicalOpponents.logResults(trainingLogger, iteration);
         } catch (java.io.IOException e) {
             LOGGER.error("Failed to log historical matches: {}", e.getMessage());
         }
 
-        if ((args.checkpointInterval > 0 && completedIteration % args.checkpointInterval == 0)
-            || (args.snapshotInterval > 0 && completedIteration % args.snapshotInterval == 0)) {
-            Path savePath = model.saveCheckpoint(completedIteration);
-            historicalOpponents.capture(savePath, completedIteration);
+        if ((args.checkpointInterval > 0 && iteration % args.checkpointInterval == 0)
+            || (args.snapshotInterval > 0 && iteration % args.snapshotInterval == 0)) {
+            Path savePath = model.saveCheckpoint(iteration);
+            historicalOpponents.capture(savePath, iteration);
         }
         historicalOpponents.introducePending(iteration + 1);
 

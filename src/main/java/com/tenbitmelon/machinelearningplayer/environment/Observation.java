@@ -24,6 +24,7 @@ public class Observation {
     public static final int SIZE_OPPONENT_SNEAKING = 1;
     public static final int SIZE_OPPONENT_ON_GROUND = 1;
     public static final int SIZE_OPPONENT_INVULNERABILITY = 1;
+    public static final int SIZE_OPPONENT_SHIELD_USING = 1;
     public static final int SIZE_ACTION_SPACE = Action.ACTION_SPACE_SIZE;
     public static final int SIZE_LOCAL_HEIGHT_MAP = 7 * 7; // 7x7 grid of blocks around the agent, each block is represented by its height relative to the agent's feet. This need to be the last
 
@@ -45,7 +46,8 @@ public class Observation {
     public static final int OFFSET_OPPONENT_SNEAKING = OFFSET_OPPONENT_SPRINTING + SIZE_OPPONENT_SPRINTING;
     public static final int OFFSET_OPPONENT_ON_GROUND = OFFSET_OPPONENT_SNEAKING + SIZE_OPPONENT_SNEAKING;
     public static final int OFFSET_OPPONENT_INVULNERABILITY = OFFSET_OPPONENT_ON_GROUND + SIZE_OPPONENT_ON_GROUND;
-    public static final int OFFSET_ACTION_SPACE = OFFSET_OPPONENT_INVULNERABILITY + SIZE_OPPONENT_INVULNERABILITY;
+    public static final int OFFSET_OPPONENT_SHIELD_USING = OFFSET_OPPONENT_INVULNERABILITY + SIZE_OPPONENT_INVULNERABILITY;
+    public static final int OFFSET_ACTION_SPACE = OFFSET_OPPONENT_SHIELD_USING + SIZE_OPPONENT_SHIELD_USING;
     public static final int OFFSET_LOCAL_HEIGHT_MAP = OFFSET_ACTION_SPACE + SIZE_ACTION_SPACE;
 
     public static final int OBSERVATION_SPACE_SIZE = OFFSET_LOCAL_HEIGHT_MAP + SIZE_LOCAL_HEIGHT_MAP;
@@ -57,6 +59,7 @@ public class Observation {
         float attackCooldown, float useDuration,
         Vec3 velocity, Vec3 opponentDirectionVec, float opponentDistance, Vec3 opponentVelocityVec, Vec3 opponentLookDirectionVec,
         float opponentSlot, boolean opponentSprinting, boolean opponentSneaking, boolean opponentOnGround, float opponentInvulnerability,
+        boolean opponentShieldUsing,
         float[] localHeightMap, Action action) {
 
         this.data = new float[Observation.OBSERVATION_SPACE_SIZE];
@@ -86,6 +89,7 @@ public class Observation {
         data[OFFSET_OPPONENT_SNEAKING] = opponentSneaking ? 1.0f : 0.0f;
         data[OFFSET_OPPONENT_ON_GROUND] = opponentOnGround ? 1.0f : 0.0f;
         data[OFFSET_OPPONENT_INVULNERABILITY] = opponentInvulnerability;
+        data[OFFSET_OPPONENT_SHIELD_USING] = opponentShieldUsing ? 1.0f : 0.0f;
         System.arraycopy(localHeightMap, 0, data, OFFSET_LOCAL_HEIGHT_MAP, SIZE_LOCAL_HEIGHT_MAP);
         if (action != null) System.arraycopy(action.data(), 0, data, OFFSET_ACTION_SPACE, SIZE_ACTION_SPACE);
     }
@@ -205,6 +209,11 @@ public class Observation {
 
     public float[] previousAction() {
         return Arrays.copyOfRange(data, OFFSET_ACTION_SPACE, OFFSET_ACTION_SPACE + SIZE_ACTION_SPACE);
+    }
+
+    /** Whether the opponent is actively using a shield, including its raising delay. */
+    public float[] opponentShieldUsing() {
+        return Arrays.copyOfRange(data, OFFSET_OPPONENT_SHIELD_USING, OFFSET_OPPONENT_SHIELD_USING + SIZE_OPPONENT_SHIELD_USING);
     }
 
 

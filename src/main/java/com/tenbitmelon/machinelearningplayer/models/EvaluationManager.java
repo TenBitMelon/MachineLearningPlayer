@@ -70,7 +70,7 @@ public final class EvaluationManager {
         device = new Device("cuda:0");
 
         environment = new MinecraftEnvironment(source);
-        opponentEnvironment = new MinecraftEnvironment(source);
+        opponentEnvironment = new MinecraftEnvironment(source, environment);
 
         dummy = (LivingEntity) ((CraftEntity) WORLD.spawnEntity(new Location(WORLD,
             environment.centerPosition.x, 12, environment.centerPosition.z), EntityType.ARMOR_STAND)).getHandle();
@@ -78,8 +78,7 @@ public final class EvaluationManager {
         environment.setTarget(dummy);
         opponentEnvironment.setTarget(dummy);
 
-        if (environment.isReady()) environment.reset();
-        if (opponentEnvironment.isReady()) opponentEnvironment.reset();
+        if (environment.isReady() && opponentEnvironment.isReady()) environment.resetPair(opponentEnvironment, 0);
 
         Debugger.mainDebugWindow.addControl(new TextControl("Evaluation Manager", "--------------------------------"));
         Debugger.mainDebugWindow.addControl(new VariableControl(Component.text("Evaluation"), () -> status));
@@ -365,8 +364,8 @@ public final class EvaluationManager {
             }
         }
 
-        environment.reset();
-        if (second != null) opponentEnvironment.reset();
+        if (second != null) environment.resetPair(opponentEnvironment, 0);
+        else environment.reset();
         first.reset();
         if (second != null) second.reset();
 
