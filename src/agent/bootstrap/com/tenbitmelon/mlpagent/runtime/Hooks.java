@@ -4,9 +4,24 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class Hooks {
+    // NMS cannot resolve classes defined by a plugin's child class loader.
+    // Cache the hierarchy check without retaining unloaded plugin class loaders.
+    private static final ClassValue<Boolean> AGENT_TYPES = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+                if (current.getName().equals("com.tenbitmelon.machinelearningplayer.agent.Agent")) return true;
+            }
+            return false;
+        }
+    };
     private static final Map<Class<?>, Object> LAZY_FIXERS = new ConcurrentHashMap<>();
 
     private Hooks() {}
+
+    public static boolean isAgent(Object player) {
+        return player != null && AGENT_TYPES.get(player.getClass());
+    }
 
     public static Object lazyFixer(Class<?> owner) {
         return LAZY_FIXERS.computeIfAbsent(owner, type -> {

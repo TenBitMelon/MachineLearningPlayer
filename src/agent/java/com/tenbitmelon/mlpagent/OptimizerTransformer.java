@@ -39,6 +39,7 @@ final class OptimizerTransformer implements ClassFileTransformer {
         r.add(new Rule("functions", MC + "server/ServerFunctionLibrary", "reload", "(L" + MC + "server/packs/resources/PreparableReloadListener$PreparationBarrier;L" + MC + "server/packs/resources/ResourceManager;Ljava/util/concurrent/Executor;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;", "barrier"));
         r.add(new Rule("functions", MC + "server/ServerFunctionManager", "tick", "()V", "void"));
         String level = MC + "server/level/ServerLevel";
+        r.add(new Rule("player-move-events", MC + "server/network/ServerGamePacketListenerImpl", "handleMovePlayer", "(L" + MC + "network/protocol/game/ServerboundMovePlayerPacket;)V", "custom"));
         r.add(new Rule("weather", level, "advanceWeatherCycle", "()V", "void"));
         r.add(new Rule("weather", level, "tickPrecipitation", "(L" + MC + "core/BlockPos;)V", "void"));
         r.add(new Rule("weather", MC + "world/level/Level", "isRaining", "()Z", "false"));
@@ -195,6 +196,7 @@ final class OptimizerTransformer implements ClassFileTransformer {
         ClassNode node = new ClassNode(Opcodes.ASM9);
         new ClassReader(bytes).accept(node, ClassReader.EXPAND_FRAMES);
         StaticWorldPatches.apply(node, enabled);
+        if (enabled.contains("player-move-events")) MovementEventPatches.apply(node);
 
         for (Rule rule : rules) {
             MethodNode method = node.methods.stream().filter(m -> m.name.equals(rule.name)

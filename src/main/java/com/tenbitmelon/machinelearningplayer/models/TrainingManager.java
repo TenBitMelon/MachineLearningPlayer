@@ -62,8 +62,6 @@ public class TrainingManager {
     static TrainingLogger trainingLogger;
     static LeakLogger leakLogger;
     static TensorVector modelParameters;
-    private static int[] learnerMask;
-    private static Tensor learnerMaskTensor;
     // Pre computes:
     private static Scalar SCALAR_GAMMA = new Scalar(0.99f);
     private static Scalar SCALAR_GAMMA_GAE_LAMBDA = new Scalar(0.99f * 0.95f);
@@ -113,12 +111,14 @@ public class TrainingManager {
     private static Tensor nextDone;
     /** Shape: [numSteps, numEnvs] */
     private static Tensor advantages;
-    /** Shape: [numSteps, numEnvs] */
-    private static Tensor learnerMasks;
     /** Shape: [numSteps, numEnvs, Action.ACTION_SPACE_SIZE] */
     private static Tensor rotationStds;
     /** Shape: [numSteps, numEnvs, Action.SIZE_LOOK_CHANGE] */
     private static Tensor actionEntropies;
+    /** Shape: [numSteps * numEnvs] */
+    private static int[] learnerMask;
+    /** Shape: [numEnvs] */
+    private static int[] learnerMasks;
     private static boolean runningInnerLoop = false;
     private static boolean needsPostTickStep = false;
 
@@ -169,7 +169,6 @@ public class TrainingManager {
         actions = torch.zeros(new long[]{args.numSteps, args.numEnvs, Action.ACTION_SPACE_SIZE}, deviceTensorOptions);
         logprobs = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         rewards = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
-        learnerMasks = torch.ones(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         dones = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         terminations = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         valuesPreReset = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
@@ -184,7 +183,6 @@ public class TrainingManager {
         valuePreResetViews = createStepViews(valuesPreReset);
         actionViews = createStepViews(actions);
         logprobViews = createStepViews(logprobs);
-        learnerMaskViews = createStepViews(learnerMasks);
         valueViews = createStepViews(values);
 
         if (!args.featureFlags.contains(ExperimentConfig.FeatureFlag.MINIMAL_LOGGING)) {
@@ -263,10 +261,6 @@ public class TrainingManager {
         if (historicalOpponents != null) {
             historicalOpponents.close();
             historicalOpponents = null;
-        }
-        if (learnerMasks != null) {
-            learnerMasks.close();
-            learnerMasks = null;
         }
         if (rotationStds != null) {
             rotationStds.close();
@@ -525,14 +519,12 @@ public class TrainingManager {
         Tensor actionEntropyStep = actionEntropyViews == null ? null : actionEntropyViews[step];
         MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextServerObs, nextLstmState, nextDone, null, rotationStdStep, actionEntropyStep); // TODO: rotationStdStep, actionEntropyStep
         historicalOpponents.apply(nextObs, nextLstmState, nextDone, actionResult);
-        int[] newLearnerMask = historicalOpponents.learnerMask();
-        if (!Arrays.equals(learnerMask, newLearnerMask) || learnerMaskTensor == null) {
-            if (learnerMaskTensor != null) learnerMaskTensor.close();
-            learnerMaskTensor = torch.tensor(newLearnerMask);
-            learnerMaskTensor.retainReference();
-        }
-        learnerMaskViews[step].copy_(learnerMaskTensor);
-        learnerMask = newLearnerMask;
+        learnerMask = historicalOpponents.learnerMask();
+        System.arraycopy(
+            learnerMask, 0,
+            learnerMasks, step * args.numEnvs,
+            args.numEnvs
+        );
         nextLstmState.copy_(actionResult.lstmState());
 
         try (
@@ -761,7 +753,7 @@ public class TrainingManager {
         /// [numSteps*numEnvs]
         Tensor bValues = values.reshape(-1); // (numSteps, numEnvs) -> (numSteps*numEnvs,)
         /// [numSteps*numEnvs]
-        Tensor bLearnerMasks = learnerMasks.reshape(-1); // (numSteps, numEnvs) -> (numSteps*numEnvs,)
+        Tensor bLearnerMasks = torch.tensor(learnerMasks).to(device, torch.ScalarType.Float); // (numSteps, numEnvs) -> (numSteps*numEnvs,)
 
 
         /*

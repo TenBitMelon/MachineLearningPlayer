@@ -33,7 +33,7 @@ public final class ServerAgent {
             }
         }
 
-        if (features.contains("lazy-datafixer")) installBootstrapBridge(instrumentation);
+        if (features.contains("lazy-datafixer") || features.contains("player-move-events")) installBootstrapBridge(instrumentation);
         instrumentation.addTransformer(new OptimizerTransformer(features));
 
         System.err.println("[MLP Agent] enabled=" + features);
