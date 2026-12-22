@@ -316,8 +316,15 @@ public class MinecraftRL extends Module {
         return createLinearLayer(inputsDim, outputDims, root2, device, initializeWeights);
     }
 
-    // Tensor observation is [B, OBSERVATION_SPACE_SIZE]
-    public States getStates(Tensor observationTensor, Tensor serverObservationTensor, LSTMState lstmState, Tensor done) {
+    /**
+     * Tensor observation is [B, OBSERVATION_SPACE_SIZE]
+     * A null done mask for single step with an already masked input state.
+     */
+    public States getStates(Tensor observationTensor, @Nullable Tensor serverObservationTensor,
+                            LSTMState lstmState, @Nullable Tensor done) {
+        if (done == null && observationTensor.size(0) != lstmState.hiddenState.size(1) && observationTensor.dim() != 1) {
+            throw new IllegalArgumentException("A multi-step sequence requires a done mask");
+        }
         PointerScope scope = new PointerScope();
         /*
         height = x[:, -self.local_heightmap_conv[0][0].in_channels * self.local_heightmap_conv[0][0].kernel_size[0] ** 2 :].reshape(-1, 1, 7, 7)
@@ -357,7 +364,20 @@ public class MinecraftRL extends Module {
         Tensor startingHiddenState = lstmState.hiddenState();
         long batchSize = startingHiddenState.size(1); // batchSize
         hidden = hidden.reshape(-1, batchSize, this.lstm.options().input_size().get()); // (batchSize, 64) -> (1, batchSize, input_size)
-        done = done.reshape(-1, batchSize); // (batchSize,) -> (1, batchSize)
+        if (done != null) done = done.reshape(-1, batchSize);
+
+        if (hidden.size(0) == 1) {
+            LSTMState input = done == null
+                ? lstmState
+                : lstmState.masked(torch.ones_like(done).sub_(done));
+            T_TensorT_TensorTensor_T_T output = lstm.forward(hidden, input.lstmState);
+
+            Tensor features = output.get0().flatten(0, 1);
+            T_TensorTensor_T next = output.get1();
+
+            LSTMState state = new LSTMState(next.get0(), next.get1());
+            return finishStates(scope, features, state, serverObservationTensor);
+        }
 
         TensorVector newHidden = new TensorVector();
 
@@ -367,41 +387,20 @@ public class MinecraftRL extends Module {
         Tensor ones = torch.ones_like(done, new TensorOptions(device), null); // size (B, batchSize)
         Tensor oneSubDone = ones.sub_(done); // size (B, batchSize)
 
-        /*
-        for h, d in zip(hidden, done):
-            h, lstm_state = self.lstm(
-                h.unsqueeze(0),
-                (
-                    (1.0 - d).view(1, -1, 1) * lstm_state[0],
-                    (1.0 - d).view(1, -1, 1) * lstm_state[1],
-                ),
-            )
-            new_hidden += [h]
-         */
-
-        TensorVector hiddenSegments;
-        TensorVector oneSubDoneSegments;
-
-        if (done.size(0) == 1) {
-            hiddenSegments = new TensorVector(hidden);
-            oneSubDoneSegments = new TensorVector(oneSubDone);
-        } else {
-            Tensor doneAny = done.any(1);
-            TensorVector doneWhere = torch.where(doneAny);
-            Tensor doneIndices = doneWhere.get(0);
-            Tensor gt = doneIndices.gt(SCALAR_0);
-            Tensor maskedSelect = doneIndices.masked_select(gt);
-            Tensor splitIndices = maskedSelect.cpu();
-            doneAny.close();
-            doneWhere.close();
-            doneIndices.close();
-            gt.close();
-            maskedSelect.close();
-
-            hiddenSegments = torch.tensor_split(hidden, splitIndices, 0);
-            oneSubDoneSegments = torch.tensor_split(oneSubDone, splitIndices, 0);
-            splitIndices.close();
-        }
+        Tensor doneAny = done.any(1);
+        TensorVector doneWhere = torch.where(doneAny);
+        Tensor doneIndices = doneWhere.get(0);
+        Tensor gt = doneIndices.gt(SCALAR_0);
+        Tensor maskedSelect = doneIndices.masked_select(gt);
+        Tensor splitIndices = maskedSelect.cpu();
+        doneAny.close();
+        doneWhere.close();
+        doneIndices.close();
+        gt.close();
+        maskedSelect.close();
+        TensorVector hiddenSegments = torch.tensor_split(hidden, splitIndices, 0);
+        TensorVector oneSubDoneSegments = torch.tensor_split(oneSubDone, splitIndices, 0);
+        splitIndices.close();
 
         for (int i = 0; i < hiddenSegments.size(); i++) {
             Tensor hiddenSingle = hiddenSegments.get(i); // [1, batchSize, input_size]
@@ -445,19 +444,14 @@ public class MinecraftRL extends Module {
             newHidden.get(i).close();
         }
         newHidden.close();
+        return finishStates(scope, newHiddenTensor,
+            new LSTMState(hiddenState.clone(), cellState.clone()), serverObservationTensor);
+    }
+
+    private States finishStates(PointerScope scope, Tensor newHiddenTensor, LSTMState lstmState1,
+                                @Nullable Tensor serverObservationTensor) {
         newHiddenTensor.retainReference();
-
-        hiddenState = hiddenState.clone();
-        cellState = cellState.clone();
-
-        LSTMState lstmState1 = new LSTMState(hiddenState, cellState);
         lstmState1.retainReference();
-
-
-        /*
-        so_hidden = soNetork(serverObservation);
-         */
-
         Tensor soHiddenTensor = serverObservationTensor == null ? null : this.soNetwork.forward(serverObservationTensor);  // size (B, SO_HIDDEN_SIZE)
         if (soHiddenTensor != null) soHiddenTensor.retainReference();
 
@@ -494,21 +488,34 @@ public class MinecraftRL extends Module {
         return forward;
     }
 
+    FrozenActor fuseActor() {
+        try (PointerScope scope = new PointerScope(); NoGradGuard ignored = new NoGradGuard()) {
+            Tensor weight = torch.cat(new TensorVector(actorCategorical.weight(), actorContinuousMeans.weight(), rotationLogStdWeight), 0);
+            Tensor bias = torch.cat(new TensorVector(actorCategorical.bias(), actorContinuousMeans.bias(), actorContinuousLogSTD), 0);
+            weight.retainReference();
+            bias.retainReference();
+
+            return new FrozenActor(weight, bias);
+        }
+    }
+
     ActionAndLSTM getActionAndLSTM(Tensor observation, LSTMState lstmState, Tensor done) {
-        States states = getStates(observation, null, lstmState, done);
+        return sampleAction(getStates(observation, null, lstmState, done), null);
+    }
 
-        Tensor action = getAction(states);
+    ActionAndLSTM historicalStep(Tensor observation, LSTMState maskedState, FrozenActor actor) {
+        return sampleAction(getStates(observation, null, maskedState, null), actor);
+    }
 
+    private ActionAndLSTM sampleAction(States states, @Nullable FrozenActor actor) {
+        Tensor action = getActionProbsEntropy(states, null, false, false, null, null, actor).action();
+        states.closeHidden();
         return new ActionAndLSTM(action, states.lstmState);
     }
 
-
-    Tensor getAction(States states) {
-        return getActionProbsEntropy(states, null, false, false, null, null).action();
-    }
-
-
-    ActionProbsEntropy getActionProbsEntropy(States states, @Nullable Tensor action, boolean returnProbs, boolean returnEntropy, @Nullable Tensor rotationStdOut, @Nullable Tensor entropyOut) {
+    private ActionProbsEntropy getActionProbsEntropy(States states, @Nullable Tensor action, boolean returnProbs,
+                                                     boolean returnEntropy, @Nullable Tensor rotationStdOut, @Nullable Tensor entropyOut,
+                                                     @Nullable FrozenActor actor) {
         Tensor hidden = states.newHiddenTensor; // (seqLen * batchSize, input_size)
 
         PointerScope scope = new PointerScope();
@@ -520,7 +527,9 @@ public class MinecraftRL extends Module {
         y_probs = Categorical(logits=y_logits)
          */
 
-        Tensor actorOutputLogits = this.actorCategorical.forward(hidden);// (batchSize, actorOutputSize)
+        Tensor fused = actor == null ? null : torch.linear(hidden, actor.weight(), actor.bias());
+        Tensor actorOutputLogits = fused == null ? actorCategorical.forward(hidden)
+            : fused.narrow(-1, 0, actorCategoricalSize);// (batchSize, actorOutputSize)
 
         Tensor action3Logits = actorOutputLogits.narrow(-1, 0, actor3CategorySize); // (batchSize, actor3CategorySize)
         Tensor action3LogitsShaped = action3Logits.reshape(-1, actor3CategorySize / 3, 3); // (batchSize, actor3CategorySize/3, 3)
@@ -546,9 +555,11 @@ public class MinecraftRL extends Module {
         rot_dist = Normal(rot_mean, rot_std)
          */
 
-        Tensor continuousMeans = this.actorContinuousMeans.forward(hidden); // (batchSize, 2)
+        Tensor continuousMeans = fused == null ? actorContinuousMeans.forward(hidden)
+            : fused.narrow(-1, actorCategoricalSize, SIZE_LOOK_CHANGE); // (batchSize, 2)
         Tensor continuousStds;  // (2,)
-        try (Tensor logits = torch.linear(hidden, rotationLogStdWeight, actorContinuousLogSTD);
+        try (Tensor logits = fused == null ? torch.linear(hidden, rotationLogStdWeight, actorContinuousLogSTD)
+            : fused.narrow(-1, actorCategoricalSize + SIZE_LOOK_CHANGE, SIZE_LOOK_CHANGE);
              Tensor bounded = torch.clamp(logits, ROTATION_LOG_STD_MIN, ROTATION_LOG_STD_MAX)) {
             continuousStds = torch.exp(bounded);
         }
@@ -682,17 +693,22 @@ public class MinecraftRL extends Module {
         return getActionAndValue(observation, serverObservation, lstmState, done, action, null, null);
     }
 
-    ActionAndValue getActionAndValue(Tensor observation, Tensor serverObservation, LSTMState lstmState, Tensor done, @Nullable Tensor action, @Nullable Tensor rotationStdOut, @Nullable Tensor entropyOut) {
+    ActionAndValue rolloutStep(Tensor observation, Tensor serverObservation, LSTMState maskedState,
+                               @Nullable Tensor rotationStdOut, @Nullable Tensor entropyOut) {
+        return getActionAndValue(observation, serverObservation, maskedState, null, null, rotationStdOut, entropyOut);
+    }
+
+    private ActionAndValue getActionAndValue(Tensor observation, Tensor serverObservation, LSTMState lstmState,
+                                             @Nullable Tensor done, @Nullable Tensor action, @Nullable Tensor rotationStdOut, @Nullable Tensor entropyOut) {
         States states = getStates(observation, serverObservation, lstmState, done);
 
-        ActionProbsEntropy actionProbsEntropy = getActionProbsEntropy(states, action, true, true, rotationStdOut, entropyOut);
+        ActionProbsEntropy actionProbsEntropy = getActionProbsEntropy(states, action, true, true, rotationStdOut, entropyOut, null);
         Tensor value = getValue(states);
 
         states.closeHidden();
 
         return new ActionAndValue(actionProbsEntropy.action, actionProbsEntropy.totalLogProbs, actionProbsEntropy.totalEntropy, value, states.lstmState);
     }
-
 
     public long getLSTMLayers() {
         return this.lstm.options().num_layers().get();
@@ -752,6 +768,14 @@ public class MinecraftRL extends Module {
         }
     }
 
+    record FrozenActor(Tensor weight, Tensor bias) implements AutoCloseable {
+        @Override
+        public void close() {
+            weight.close();
+            bias.close();
+        }
+    }
+
     /**
      * Holds the state of an LSTM layer.
      * <p>
@@ -803,6 +827,14 @@ public class MinecraftRL extends Module {
             this.hiddenState.retainReference();
             this.cellState.retainReference();
             this.lstmState.retainReference();
+        }
+
+        LSTMState masked(Tensor keep) {
+            try (Tensor mask = keep.view(1, hiddenState.size(1), 1);
+                 Tensor h = hiddenState.mul(mask);
+                 Tensor c = cellState.mul(mask)) {
+                return new LSTMState(h, c);
+            }
         }
 
         public void copy_(LSTMState lstmState) {

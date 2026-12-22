@@ -19,6 +19,7 @@ public final class HistoricalOpponentPool implements AutoCloseable {
     private final Map<Path, HistoricalMatchStats> snapshotOutcomes = new LinkedHashMap<>();
     private final int[] opponentSnapshots;
     private final MinecraftRL[] opponents;
+    private final MinecraftRL.FrozenActor[] actors;
     private final int[] opponentSlots;
     private final Random random;
     private double[] cumulativeWeights = new double[0];
@@ -43,6 +44,7 @@ public final class HistoricalOpponentPool implements AutoCloseable {
         Arrays.fill(opponentSlots, -1);
 
         opponents = new MinecraftRL[args.numEnvs / 2];
+        actors = new MinecraftRL.FrozenActor[opponents.length];
         if (args.historicalOpponentProbability > 0) {
             for (int pair = 0; pair < opponents.length; pair++) {
                 opponents[pair] = new MinecraftRL(args, device, false);
@@ -112,6 +114,8 @@ public final class HistoricalOpponentPool implements AutoCloseable {
 
         opponents[pair].to(device, false);
         opponents[pair].eval();
+        if (actors[pair] != null) actors[pair].close();
+        actors[pair] = opponents[pair].fuseActor();
 
         try (TensorVector parameters = opponents[pair].parameters()) {
             for (long i = 0; i < parameters.size(); i++) {
@@ -161,18 +165,17 @@ public final class HistoricalOpponentPool implements AutoCloseable {
         snapshotOutcomes.clear();
     }
 
-    public void apply(Tensor observations, MinecraftRL.LSTMState previousState, Tensor done, MinecraftRL.ActionAndValue result) {
+    public void apply(Tensor observations, MinecraftRL.LSTMState maskedState, MinecraftRL.ActionAndValue result) {
         try (NoGradGuard guard = new NoGradGuard(); PointerScope scope = new PointerScope()) {
             for (int pair = 0; pair < opponents.length; pair++) {
                 int slot = opponentSlots[pair];
                 if (slot < 0) continue;
 
                 try (Tensor obs = observations.narrow(0, slot, 1);
-                     Tensor hidden = previousState.hiddenState().narrow(1, slot, 1);
-                     Tensor cell = previousState.cellState().narrow(1, slot, 1);
+                     Tensor hidden = maskedState.hiddenState().narrow(1, slot, 1);
+                     Tensor cell = maskedState.cellState().narrow(1, slot, 1);
                      MinecraftRL.LSTMState state = new MinecraftRL.LSTMState(hidden, cell);
-                     Tensor terminal = done.narrow(0, slot, 1);
-                     MinecraftRL.ActionAndLSTM action = opponents[pair].getActionAndLSTM(obs, state, terminal);
+                     MinecraftRL.ActionAndLSTM action = opponents[pair].historicalStep(obs, state, actors[pair]);
                      Tensor destination = result.action().narrow(0, slot, 1);
                      Tensor nextHidden = result.lstmState().hiddenState().narrow(1, slot, 1);
                      Tensor nextCell = result.lstmState().cellState().narrow(1, slot, 1)) {
@@ -187,6 +190,7 @@ public final class HistoricalOpponentPool implements AutoCloseable {
 
     @Override
     public void close() {
+        for (MinecraftRL.FrozenActor actor : actors) if (actor != null) actor.close();
         for (MinecraftRL opponent : opponents) if (opponent != null) opponent.close();
     }
 

@@ -131,7 +131,6 @@ public class TrainingManager {
     private static Tensor[] valuePreResetViews;
     private static Tensor[] actionViews;
     private static Tensor[] logprobViews;
-    private static Tensor[] learnerMaskViews;
     private static Tensor[] valueViews;
     private static Tensor[] rotationStdViews;
     private static Tensor[] actionEntropyViews;
@@ -175,6 +174,7 @@ public class TrainingManager {
         truncations = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         values = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
 
+        learnerMasks = new int[args.numSteps * args.numEnvs];
         observationViews = createStepViews(observations);
         serverObservationViews = createStepViews(serverObservations);
         terminationViews = createStepViews(terminations);
@@ -254,8 +254,7 @@ public class TrainingManager {
         actionViews = null;
         closeStepViews(logprobViews);
         logprobViews = null;
-        closeStepViews(learnerMaskViews);
-        learnerMaskViews = null;
+        learnerMasks = null;
         closeStepViews(valueViews);
         valueViews = null;
         if (historicalOpponents != null) {
@@ -517,8 +516,12 @@ public class TrainingManager {
         NoGradGuard noGrad = new NoGradGuard();
         Tensor rotationStdStep = rotationStdViews == null ? null : rotationStdViews[step];
         Tensor actionEntropyStep = actionEntropyViews == null ? null : actionEntropyViews[step];
-        MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(nextObs, nextServerObs, nextLstmState, nextDone, null, rotationStdStep, actionEntropyStep); // TODO: rotationStdStep, actionEntropyStep
-        historicalOpponents.apply(nextObs, nextLstmState, nextDone, actionResult);
+        MinecraftRL.ActionAndValue actionResult;
+        try (Tensor keep = onesLikeNumEnvs.sub(nextDone);
+             MinecraftRL.LSTMState masked = nextLstmState.masked(keep)) {
+            actionResult = model.rolloutStep(nextObs, nextServerObs, masked, rotationStdStep, actionEntropyStep);
+            historicalOpponents.apply(nextObs, masked, actionResult);
+        }
         learnerMask = historicalOpponents.learnerMask();
         System.arraycopy(
             learnerMask, 0,
@@ -788,7 +791,7 @@ public class TrainingManager {
                     Tensor action = actionViews[step];
                     Tensor expectedValue = valueViews[step];
                     Tensor expectedLogProbs = logprobViews[step];
-                    Tensor learnerMask = learnerMaskViews[step];
+                    Tensor learnerMask = bLearnerMasks.narrow(0, (long) step * args.numEnvs, args.numEnvs);
 
                     MinecraftRL.ActionAndValue actionResult = model.getActionAndValue(observation, serverObservation, lstmState, done, action);
                     lstmState.close();
@@ -811,12 +814,13 @@ public class TrainingManager {
                     ) {
                         logProbDiffs.get(step).copy_(logProbDifference);
                     }
+                    learnerMask.close();
                 }
 
                 LOGGER.info("DEBUG ! Model repeat prediction results:");
                 LOGGER.info("Maximum absolute value differences {}", tensorString(valueDiffs));
                 LOGGER.info("Maximum absolute log-probability differences {}", tensorString(logProbDiffs));
-                LOGGER.info("Learner rows {}", tensorString(learnerMasks.sum()));
+                LOGGER.info("Learner rows {}", tensorString(bLearnerMasks.sum()));
             }
         }
 
