@@ -1,3 +1,6 @@
+import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import io.papermc.paperweight.userdev.internal.setup.UserdevSetupTask
+
 plugins {
     `java-library`
     id("io.papermc.paperweight.userdev") version "2.0.0-beta.17"
@@ -79,6 +82,7 @@ tasks {
     }
 
     jar {
+        archiveClassifier.set("plain")
         manifest {
             attributes(
                 "Class-Path" to configurations.runtimeClasspath.get().joinToString(" ") { "lib/${it.name}" },
@@ -96,16 +100,65 @@ tasks {
     }
 }
 
+val agentBootstrap by sourceSets.creating {
+    java.setSrcDirs(listOf("src/agent/bootstrap"))
+}
+val agent by sourceSets.creating
+val mappedServer = tasks.named<UserdevSetupTask>("paperweightUserdevSetup").flatMap { it.mappedServerJar }
+
+dependencies {
+    add(agent.implementationConfigurationName, "org.ow2.asm:asm-tree:9.8")
+    add(agent.compileOnlyConfigurationName, files(mappedServer))
+}
+
+val agentBootstrapJar by tasks.registering(Jar::class) {
+    from(agentBootstrap.output)
+    destinationDirectory.set(layout.buildDirectory.dir("agent"))
+    archiveFileName.set("mlp-agent-bootstrap.bin")
+}
+
+val agentJar by tasks.registering(ShadowJar::class) {
+    group = "build"
+    description = "Build the standalone Paper optimizer Java agent."
+    archiveFileName.set("mlp-server-agent.jar")
+
+    from(agent.output)
+    from(agentBootstrapJar) { into("bootstrap") }
+
+    configurations = listOf(project.configurations[agent.runtimeClasspathConfigurationName])
+
+    relocate("org.objectweb.asm", "com.tenbitmelon.mlpagent.internal.asm")
+    manifest.attributes("Premain-Class" to "com.tenbitmelon.mlpagent.ServerAgent")
+}
+
+tasks.assemble { dependsOn(tasks.shadowJar, agentJar) }
+
+val serverDir = providers.gradleProperty("serverDir")
+    .orElse("C:/Users/Aidan/Desktop/Minecraft Servers/Paper Server (Machine Learning Player)")
+    .map { file(it) }
+
 tasks.register<Copy>("copyDependencies") {
-    from(configurations.runtimeClasspath) {
-//        include("*.jar")
-        include("**/*.jar")
-    }
-    into("C:\\Users\\Aidan\\Desktop\\Minecraft Servers\\Paper Server (Machine Learning Player)\\plugins\\lib\\")
+    description = "Copies the dependency jar files into the plugins folder."
+    from(configurations.runtimeClasspath) { include("**/*.jar") }
+    into(serverDir.map { it.resolve("plugins/lib") })
 }
 
 tasks.register<Copy>("copyJarToServer") {
-    dependsOn(tasks.shadowJar, "copyDependencies")
-    from(tasks.shadowJar.get().archiveFile)
-    into("C:\\Users\\Aidan\\Desktop\\Minecraft Servers\\Paper Server (Machine Learning Player)\\plugins\\")
+    description = "Copies the Training Jar to the plugins folder"
+    dependsOn("copyDependencies")
+    from(tasks.shadowJar.flatMap { it.archiveFile })
+    into(serverDir.map { it.resolve("plugins") })
+}
+
+tasks.register<Copy>("copyAgentToServer") {
+    group = "deployment"
+    description = "Install the Java agent and its launchers."
+    from(agentJar.flatMap { it.archiveFile })
+    into(serverDir.map { it.resolve("agents") })
+}
+
+tasks.register("copyAllToServer") {
+    group = "deployment"
+    description = "Install the plugin, dependencies, Java agent and launchers."
+    dependsOn("copyJarToServer", "copyAgentToServer")
 }
