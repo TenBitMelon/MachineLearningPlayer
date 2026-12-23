@@ -1,5 +1,6 @@
 package com.tenbitmelon.machinelearningplayer.util;
 
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
@@ -272,27 +273,29 @@ public class Utils {
         return stringWidth(text) + (bold ? text.length() : 0);
     }
 
-    public static double clamp(double value, double min, double max) {
-        return Math.max(min, Math.min(max, value));
-    }
-
     public static double roundRotation(double rotation, int steps) {
         return Math.round(rotation / (360f / steps)) * (360f / steps);
     }
 
-    public static List<MutableTriple<Integer, Integer, ClickEvent>> findClickEvents(Component component) {
+    public static List<MutableTriple<Integer, Integer, ClickEvent<ClickEvent.Payload.Custom>>> findClickEvents(Component component) {
         if (component == null) return null;
 
-        List<MutableTriple<Integer, Integer, ClickEvent>> result = new ArrayList<>();
+        List<MutableTriple<Integer, Integer, ClickEvent<ClickEvent.Payload.Custom>>> result = new ArrayList<>();
         findClickEventsRecursive(component, 0, false, null, result);
         return result;
     }
 
     private static int findClickEventsRecursive(Component component, int currentPosition, boolean inheritedBold,
-                                                ClickEvent inheritedClick, List<MutableTriple<Integer, Integer, ClickEvent>> clickEvents) {
+                                                ClickEvent<ClickEvent.Payload.Custom> inheritedClick, List<MutableTriple<Integer, Integer, ClickEvent<ClickEvent.Payload.Custom>>> clickEvents) {
         if (component == null) return 0;
         boolean bold = isBold(component, inheritedBold);
-        ClickEvent click = component.clickEvent() != null ? component.clickEvent() : inheritedClick;
+        ClickEvent<?> clickEvent = component.clickEvent();
+        ClickEvent<ClickEvent.Payload.Custom> click = inheritedClick;
+        if (clickEvent != null) {
+            click = clickEvent.payload() instanceof ClickEvent.Payload.Custom custom
+                && custom.key().equals(Key.key("paper:click_callback"))
+                ? ClickEvent.custom(custom.key(), custom.nbt()) : null;
+        }
         int componentLength = component instanceof TextComponent text ? textWidth(text.content(), bold) : 0;
         if (click != null && componentLength > 0) {
             clickEvents.add(MutableTriple.of(
@@ -331,7 +334,7 @@ public class Utils {
         }
 
         if (shape.length == 1) {
-            sb.append(" ".repeat(indent));
+            sb.repeat(" ", indent);
             sb.append("[");
             for (int i = 0; i < shape[0]; i++) {
                 if (i > 0) sb.append(", ");

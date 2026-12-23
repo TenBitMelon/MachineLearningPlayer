@@ -6,16 +6,18 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.Mth;
+import net.minecraft.util.Prediction;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.animal.horse.AbstractHorse;
+import net.minecraft.world.entity.animal.equine.AbstractHorse;
+import net.minecraft.world.entity.animal.equine.SkeletonHorse;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.entity.vehicle.Boat;
-import net.minecraft.world.entity.vehicle.Minecart;
+import net.minecraft.world.entity.vehicle.boat.Boat;
+import net.minecraft.world.entity.vehicle.minecart.Minecart;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.*;
 
@@ -79,10 +81,15 @@ public class EntityPlayerActionPack {
         return actions.containsKey(type);
     }
 
+    public boolean isContinuousUseActive() {
+        Action action = actions.get(ActionType.USE);
+        return action != null && !action.done && action.isContinuous;
+    }
+
     public EntityPlayerActionPack setSneaking(boolean doSneak) {
         sneaking = doSneak;
         player.setShiftKeyDown(doSneak);
-        if (sprinting && sneaking)
+        if (doSneak && player.isSprinting())
             setSprinting(false);
         return this;
     }
@@ -90,7 +97,7 @@ public class EntityPlayerActionPack {
     public EntityPlayerActionPack setSprinting(boolean doSprint) {
         sprinting = doSprint;
         player.setSprinting(doSprint);
-        if (sneaking && sprinting)
+        if (doSprint && player.isShiftKeyDown())
             setSneaking(false);
         return this;
     }
@@ -124,8 +131,8 @@ public class EntityPlayerActionPack {
 
     public EntityPlayerActionPack look(float yaw, float pitch) {
         player.setYRot(yaw % 360); // setYaw
-        player.setXRot(Mth.clamp(pitch, -90, 90)); // setPitch
-        // maybe player.moveTo(player.getX(), player.getY(), player.getZ(), yaw, Mth.clamp(pitch,-90.0F, 90.0F));
+        player.setXRot(Math.clamp(pitch, -90, 90)); // setPitch
+        // maybe player.moveTo(player.getX(), player.getY(), player.getZ(), yaw, Math.clamp(pitch,-90.0F, 90.0F));
         return this;
     }
 
@@ -151,9 +158,11 @@ public class EntityPlayerActionPack {
     }
 
     public EntityPlayerActionPack stopAll() {
-        for (ActionType type : actions.keySet()) type.stop(player, actions.get(type));
+        Map<ActionType, Action> stoppedActions = new EnumMap<>(actions);
         actions.clear();
-        return stopMovement();
+        stopMovement();
+        stoppedActions.forEach((type, action) -> type.stop(player, action));
+        return this;
     }
 
     public EntityPlayerActionPack stop(ActionType type) {
@@ -200,7 +209,7 @@ public class EntityPlayerActionPack {
         if (closest instanceof AbstractHorse && onlyRideables)
             ((AbstractHorse) closest).mobInteract(player, InteractionHand.MAIN_HAND);
         else
-            player.startRiding(closest, true);
+            player.startRiding(closest, true, true);
         return this;
     }
 
@@ -212,9 +221,12 @@ public class EntityPlayerActionPack {
     public void onUpdate() {
         Map<ActionType, Boolean> actionAttempts = new HashMap<>();
         actions.values().removeIf(e -> e.done);
-        for (Map.Entry<ActionType, Action> e : actions.entrySet()) {
+        // Event handlers can stop or replace actions while they are being executed.
+        Map<ActionType, Action> pendingActions = new EnumMap<>(actions);
+        for (Map.Entry<ActionType, Action> e : pendingActions.entrySet()) {
             ActionType type = e.getKey();
             Action action = e.getValue();
+            if (actions.get(type) != action) continue;
             // skipping attack if use was successful
             if (!(actionAttempts.getOrDefault(ActionType.USE, false) && type == ActionType.ATTACK)) {
                 Boolean actionStatus = action.tick(this, type);
@@ -227,25 +239,23 @@ public class EntityPlayerActionPack {
                 && !actionAttempts.getOrDefault(ActionType.USE, true)) {
                 // according to MinecraftClient.handleInputEvents
                 Action using = actions.get(ActionType.USE);
-                if (using != null) // this is always true - we know use worked, but just in case
-                {
+                if (using != null && using == pendingActions.get(ActionType.USE)) {
                     using.retry(this, ActionType.USE);
                 }
             }
         }
         float vel = sneaking ? 0.3F : 1.0F;
-        // The != 0.0F checks are needed given else real players can't control minecarts, however it works with fakes and else they don't stop immediately
-
         player.zza = forward * vel;
         player.xxa = strafing * vel;
     }
 
     private void dropItemFromSlot(int slot, boolean dropAll) {
         Inventory inv = player.getInventory(); // getInventory;
-        if (!inv.getItem(slot).isEmpty())
+        if (!inv.getItem(slot).isEmpty()) {
             player.drop(inv.removeItem(slot,
                 dropAll ? inv.getItem(slot).getCount() : 1
-            ), false, true); // scatter, keep owner
+            ), false, Prediction.SERVER_ONLY); // scatter, keep owner
+        }
     }
 
     public void drop(int selectedSlot, boolean dropAll) {
@@ -303,15 +313,15 @@ public class EntityPlayerActionPack {
                     switch (hit.getType()) {
                         case BLOCK: {
                             player.resetLastActionTime();
-                            ServerLevel world = player.serverLevel();
+                            ServerLevel world = player.level();
                             BlockHitResult blockHit = (BlockHitResult) hit;
                             BlockPos pos = blockHit.getBlockPos();
                             Direction side = blockHit.getDirection();
                             if (pos.getY() < player.level().getMaxY() - (side == Direction.UP ? 1 : 0) && world.mayInteract(player, pos)) {
                                 InteractionResult result = player.gameMode.useItemOn(player, world, player.getItemInHand(hand), hand, blockHit);
                                 if (result instanceof InteractionResult.Success success) {
-                                    if (success.swingSource() == InteractionResult.SwingSource.SERVER)
-                                        player.swing(hand);
+                                    if (success.swingSource() == InteractionResult.SwingSource.SERVER_ONLY)
+                                        player.swing(hand, SwingAnimation.DEFAULT, true);
                                     ap.itemUseCooldown = 3;
                                     return true;
                                 }
@@ -322,15 +332,20 @@ public class EntityPlayerActionPack {
                             player.resetLastActionTime();
                             EntityHitResult entityHit = (EntityHitResult) hit;
                             Entity entity = entityHit.getEntity();
-                            boolean handWasEmpty = player.getItemInHand(hand).isEmpty();
+                            ItemStack handItem = player.getItemInHand(hand);
+                            boolean handWasEmpty = handItem.isEmpty();
                             boolean itemFrameEmpty = (entity instanceof ItemFrame) && ((ItemFrame) entity).getItem().isEmpty();
+                            // client always consumes action with food on a horse, unless it's a skeleton horse.
+                            boolean isFeedingHorse = entity instanceof AbstractHorse horse
+                                && horse.isAlive()
+                                && horse.isFood(handItem)
+                                && !(horse instanceof SkeletonHorse);
                             Vec3 relativeHitPos = entityHit.getLocation().subtract(entity.getX(), entity.getY(), entity.getZ());
-                            if (entity.interactAt(player, relativeHitPos, hand).consumesAction()) {
-                                ap.itemUseCooldown = 3;
-                                return true;
-                            }
                             // fix for SS itemframe always returns CONSUME even if no action is performed
-                            if (player.interactOn(entity, hand).consumesAction() && !(handWasEmpty && itemFrameEmpty)) {
+                            InteractionResult interactionResult = player.interactOn(entity, hand, relativeHitPos);
+                            if (interactionResult == InteractionResult.FAIL) return true;
+                            if ((interactionResult.consumesAction() && !(handWasEmpty && itemFrameEmpty))
+                                || isFeedingHorse) {
                                 ap.itemUseCooldown = 3;
                                 return true;
                             }
@@ -350,7 +365,9 @@ public class EntityPlayerActionPack {
             void inactiveTick(Agent player, Action action) {
                 EntityPlayerActionPack ap = player.getActionPack();
                 ap.itemUseCooldown = 0;
-                player.releaseUsingItem();
+                if (player.isUsingItem()) {
+                    player.releaseUsingItem();
+                }
             }
         },
         ATTACK(true) {
@@ -362,7 +379,7 @@ public class EntityPlayerActionPack {
                         EntityHitResult entityHit = (EntityHitResult) hit;
                         if (!action.isContinuous) {
                             player.attack(entityHit.getEntity());
-                            player.swing(InteractionHand.MAIN_HAND);
+                            player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
                         }
                         player.resetAttackStrengthTicker();
                         player.resetLastActionTime();
@@ -418,7 +435,7 @@ public class EntityPlayerActionPack {
 
                         }
                         player.resetLastActionTime();
-                        player.swing(InteractionHand.MAIN_HAND);
+                        player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
                         return blockBroken;
                     }
                 }
@@ -438,7 +455,10 @@ public class EntityPlayerActionPack {
             @Override
             boolean execute(Agent player, Action action) {
                 if (action.limit == 1) {
-                    if (player.onGround()) player.jumpFromGround(); // onGround
+                    if (player.onGround()) player.jumpFromGround();
+                    else if (!player.onClimbable()) {
+                        player.tryToStartFallFlying();
+                    }
                 } else {
                     player.setJumping(true);
                 }
@@ -552,9 +572,11 @@ public class EntityPlayerActionPack {
                     }
                 }
 
+                if (actionPack.actions.get(type) != this) return cancel;
                 if (!type.preventSpectator || !actionPack.player.isSpectator()) {
                     cancel = type.execute(actionPack.player, this);
                 }
+                if (actionPack.actions.get(type) != this) return cancel;
                 count++;
                 if (count == limit) {
                     type.stop(actionPack.player, null);
@@ -575,6 +597,7 @@ public class EntityPlayerActionPack {
             if (!type.preventSpectator || !actionPack.player.isSpectator()) {
                 type.execute(actionPack.player, this);
             }
+            if (actionPack.actions.get(type) != this) return;
             count++;
             if (count == limit) {
                 type.stop(actionPack.player, null);

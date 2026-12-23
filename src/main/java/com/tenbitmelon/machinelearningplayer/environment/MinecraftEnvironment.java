@@ -351,7 +351,7 @@ public class MinecraftEnvironment implements Listener {
         boolean opponentOnGround = targetEntity.onGround();
         boolean opponentShieldUsing = targetEntity.isUsingItem() && targetEntity.getUseItem().is(Items.SHIELD);
 
-        float opponentInvulnerability = targetEntity.invulnerableTime / 20.0f;
+        float opponentInvulnerability = targetEntity.getInvulnerableTime() / 20.0f;
 
         // My Velocity
         Vec3 agentVelocity = agent.getDeltaMovement();
@@ -369,7 +369,7 @@ public class MinecraftEnvironment implements Listener {
 
         // My health
         float myHealth = agent.getHealth() / agent.getMaxHealth();
-        float myInvulnerability = agent.invulnerableTime / 20.0f;
+        float myInvulnerability = agent.getInvulnerableTime() / 20.0f;
 
         // Local height map rotated relative to the agent's orientation, centered on the agent
         float[] localHeightMap = new float[Observation.SIZE_LOCAL_HEIGHT_MAP];

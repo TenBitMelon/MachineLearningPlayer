@@ -49,7 +49,12 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
     public static MachineLearningPlayer PLUGIN = null;
 
     static {
-        System.setProperty("org.bytedeco.javacpp.pathsFirst", "true");
+        if (System.getProperty("org.bytedeco.javacpp.pathsFirst") == null) {
+            System.setProperty("org.bytedeco.javacpp.pathsFirst", "false");
+        }
+        if (System.getProperty("org.bytedeco.javacpp.platform.extension") == null) {
+            System.setProperty("org.bytedeco.javacpp.platform.extension", "-gpu");
+        }
         // System.setProperty("org.bytedeco.javacpp.noPointerGC", "false");
         // System.setProperty("org.bytedeco.javacpp.maxbytes", "5G");
         if (System.getProperty("org.bytedeco.javacpp.maxphysicalbytes") == null) {
@@ -104,20 +109,20 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
             System.getProperty("org.bytedeco.javacpp.nativeAllocationTracer")
         );
 
+        for (World world : Bukkit.getWorlds()) {
+            initializeWorld(world);
+        }
+
         PluginManager pluginManager = getServer().getPluginManager();
         pluginManager.registerEvents(this, this);
         pluginManager.registerEvents(Debugger.DebugListener.INSTANCE, this);
 
-        for (World world : Bukkit.getWorlds()) {
-            initializeWorld(world);
-        }
+        Debugger.start();
 
         this.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
             final Commands commands = event.registrar();
             commands.register(MachineLearningCommand.register(this), "Run the machine learning command");
         });
-
-        Debugger.start();
 
         LOGGER.info("Hello, Machine Learning Player is starting!");
 
@@ -307,15 +312,16 @@ public final class MachineLearningPlayer extends JavaPlugin implements Listener 
         world.setWeatherDuration(0);
         world.setStorm(false);
         world.setThundering(false);
-        world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
-        world.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
-        world.setGameRule(GameRule.DO_MOB_SPAWNING, false);
-        world.setGameRule(GameRule.RANDOM_TICK_SPEED, 0);
-        world.setGameRule(GameRule.DO_ENTITY_DROPS, false);
-        world.setGameRule(GameRule.DO_TILE_DROPS, false);
-        world.setGameRule(GameRule.DO_INSOMNIA, false);
-        world.setGameRule(GameRule.DO_IMMEDIATE_RESPAWN, true);
-        world.setGameRule(GameRule.KEEP_INVENTORY, true);
+        world.setGameRule(GameRules.ADVANCE_TIME, false);
+        world.setGameRule(GameRules.ADVANCE_WEATHER, false);
+        world.setGameRule(GameRules.SPAWN_MOBS, false);
+        world.setGameRule(GameRules.RANDOM_TICK_SPEED, 0);
+        world.setGameRule(GameRules.ENTITY_DROPS, false);
+        world.setGameRule(GameRules.BLOCK_DROPS, false);
+        world.setGameRule(GameRules.MOB_DROPS, false);
+        world.setGameRule(GameRules.SPAWN_PHANTOMS, false);
+        world.setGameRule(GameRules.IMMEDIATE_RESPAWN, true);
+        world.setGameRule(GameRules.KEEP_INVENTORY, true);
         world.setAutoSave(false);
 
         for (Entity entity : world.getEntities()) {

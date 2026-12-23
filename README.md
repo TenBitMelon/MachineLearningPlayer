@@ -9,14 +9,12 @@ Minecraft Paper server.
 ![Platform](https://img.shields.io/badge/Platform-Windows%20(x86__64)-blue)
 
 
-> **🚧 VERY WIP AND UNUSABLE 🚧**
+> **🚧 Please read before using or building 🚧**
 >
-> This project is in the very early stages of development. It is **experimental**.
-> * The build setup is currently complex due to specific LibTorch/JavaCPP snapshot dependencies.
-> * It is currently hardcoded for **Windows (x86_64) with CUDA**.
-
-I know this project is literally AI, but no AI was used to write the code! It is entirely so I can learn how the PPO RL
-algorithm works.
+> This project is functional! That doesn't mean its bug free.
+> * The build setup uses specific LibTorch/JavaCPP dependencies and is currently hardcoded for **Windows (x86_64) with
+    CUDA**.
+> * I have only tested it on my computer, I don't know if it works anywhere else.
 
 ## Overview
 
@@ -43,79 +41,62 @@ Server tick loop, sharing memory and data without network overhead.
 
 To run or build this, you need a specific environment:
 
-1. **OS:** Windows 10 (idk about 11) (Current build scripts are hardcoded for `windows-x86_64`).
-2. **Java:** JDK 21.
-3. **GPU:** NVIDIA GPU, CUDA support is required.
-4. **Minecraft:** Paper 1.21.5.
+1. **OS:** Windows 10 (idk about 11) (Current build scripts are hardcoded for `windows-x86_64`)
+2. **Java:** JDK 25
+3. **GPU:** NVIDIA GPU, CUDA support is required
+4. **Minecraft:** Paper 26.4.1
 
-## The Convoluted Build Setup
+## Building and running
 
-> **Read this carefully.** This project relies on snapshot builds of JavaCPP presets for PyTorch, CUDA, and OpenBLAS.
-> These versions change frequently or may be removed from repositories.
+The build uses released JavaCPP/PyTorch bindings and the Windows CUDA runtime
+redistribution JARs. This means an NVIDIA GPU and compatible driver are required.
 
-The `build.gradle.kts` is currently configured to look for specific versions (e.g., `pytorch-2.7.1-1.5.12-SNAPSHOT`)
-which do not exist anymore.
+```bash
+./gradlew.bat copyAllToServer
+```
 
-1. **JavaCPP Dependencies:** PyTorch, CUDA, OpenBLAS, and MKL resolve exclusively from the archived JARs in `libs/`.
-   Keep the exact filenames listed in `build.gradle.kts`; the original timestamped snapshots are no longer available
-   from Sonatype.
+`copyAllToServer` installs the plugin, dependency JARs, and optimizer agent.
+When developing, use `copyJarToServer` to just rebuild the Jar.
 
-2. **Shadow Jar:** The build uses the Shadow plugin to bundle dependencies.
-   ```bash
-   ./gradlew shadowJar
-   ```
+The server folder should look like this:
 
-3. **Dependency Extraction:**
-   Due to the massive size of PyTorch/CUDA libraries, the `build.gradle.kts` contains a task `copyDependencies` which
-   extracts JARs to a specific local path. You will likely need to edit the `into` path in `build.gradle.kts` to match
-   your local server setup:
+```text
+server-folder/
+  run.bat
+  paper-26.4.1-83.jar
+  agents/mlp-server-agent.jar
+  plugins/MachineLearningPlayer-1.0.0-SNAPSHOT.jar
+  plugins/lib/*.jar
+```
 
-   ```kotlin
-   // Inside build.gradle.kts
-   tasks.register<Copy>("copyDependencies") {
-       // ...
-       into("C:\\Your\\Path\\To\\Server\\plugins\\lib\\") 
-   }
-   ```
+The destination defaults to the project's `run/` folder. You likely want to override it with the `MLP_SERVER_DIR`
+environment variable.
+Relative destinations resolve from the project directory.
 
 ## Running the Project
 
 1. **Server Configuration:**
-   Ensure your server start script allocates enough RAM (LibTorch + Minecraft requires it).
 
-   This is my current `run.bat` script:
+   Save this as `run.bat` beside the Paper JAR. It requires Java 25 on `PATH` and the plugin dependencies described
+   above.
+
    ```bat
    @echo off
-   setlocal EnableExtensions DisableDelayedExpansion
-   
-   REM Adding native library paths for JavaCPP (adjust paths as necessary)
-   REM Restarted Java processes inherit PATH. Add only missing complete entries.
-   REM Use delayed expansion and SET output to avoid expanding PATH into a command.
-   setlocal EnableDelayedExpansion
-   for %%D in (
-       "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9\extras\CUPTI\lib64"
-       "C:\Users\Aidan\.javacpp\cache\MachineLearningPlayer-1.0.0-SNAPSHOT.jar\org\bytedeco\pytorch\windows-x86_64"
-       "C:\Users\Aidan\.javacpp\cache\cuda-12.9-9.10-1.5.12-20250612.145546-3-windows-x86_64.jar\org\bytedeco\cuda\windows-x86_64"
-   ) do (
-       set "_MLP_SEARCH_PATH=;!PATH!;"
-       set _MLP_SEARCH_PATH | "%SystemRoot%\System32\find.exe" /i ";%%~D;" >nul
-       if errorlevel 1 set "PATH=%%~D;!PATH!"
-   )
-   set "_MLP_SEARCH_PATH="
-   setlocal DisableDelayedExpansion
-   
-   REM Configure the JVM options for memory management and logging
-   java -Dorg.bytedeco.javacpp.maxbytes=5G -Dorg.bytedeco.javacpp.maxphysicalbytes=10G -Xmx2G -DIReallyKnowWhatIAmDoingISwear -XX:ErrorFile=./hs_err_pid%p.log -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=./dumps -XX:+UnlockDiagnosticVMOptions -XX:+LogVMOutput -XX:LogFile=./jvmlog.%p.log -jar paper-1.21.5-101.jar nogui
-   
-   REM Log the exit time and error level for debugging purposes
-   echo %date% %time%: Exited with %errorlevel% >> run_history.log
-   
-   pause
+   cd /d "%~dp0"
+   java --enable-native-access=ALL-UNNAMED -jar paper-26.4.1-83.jar nogui
    ```
 
+   Replace the JAR filename if yours differs. On the first launch, read and accept the Minecraft EULA in `eula.txt`,
+   then run the script again.
+
 2. **Native Libraries:**
-   JavaCPP usually handles extracting DLLs to `~/.javacpp/cache`. If you encounter `UnsatisfiedLinkError`, ensure your
+   JavaCPP usually handles extracting DLLs to `~/.javacpp/cache`. If you encounter `UnsatisfiedLinkError`, double-check
+   your
    `PATH` includes CUDA binaries or that the cache is accessible.
+
+   You may need to download
+   updated [NVIDIA cuDNN 9.25.0.15 (cudnn-windows-x86_64-9.25.0.15_cuda13-archive.zip)](https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/)
+   DLLs and put them somewhere on your PATH.
 
 3. **In-Game Commands:**
 
@@ -152,10 +133,13 @@ This project is iterative. The `main` branch always contains the latest version 
 
 For historical context, here are the key releases:
 
-| Release                                                                                | Description                                                                |
-|:---------------------------------------------------------------------------------------|:---------------------------------------------------------------------------|
-| [**v0.1.0**](https://github.com/TenBitMelon/MachineLearningPlayer/releases/tag/v0.1.0) | First working version. The agent can walk to goal block and turn its head. |
-| [**v0.2.0**](https://github.com/TenBitMelon/MachineLearningPlayer/releases/tag/v0.2.0) | Sumo battles. Only trained for a small bit                                 |
+| Release                                                                                | Description                                                                             |
+|:---------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------|
+| [**v0.1.0**](https://github.com/TenBitMelon/MachineLearningPlayer/releases/tag/v0.1.0) | First working version. The agent can walk to goal block and turn its head.              |
+| [**v0.2.0**](https://github.com/TenBitMelon/MachineLearningPlayer/releases/tag/v0.2.0) | Sumo battles. Only trained for a small bit                                              |
+| [**v0.3.0**](https://github.com/TenBitMelon/MachineLearningPlayer/releases/tag/v0.3.0) | Real PVP! Using a sword, bow, and shield in a randomized evironment, kill the opponent. |
+| [**v0.4.0**](https://github.com/TenBitMelon/MachineLearningPlayer/releases/tag/v0.4.0) | Additional training runs with tuned rewards so they specialize.                         |
+| [**v1.0**](https://github.com/TenBitMelon/MachineLearningPlayer/releases/tag/v1.0)     | Updated to Minecraft 26.4.1 and updated JavaCPP / PyTorch libraries.                    |
 
 # Credits
 
@@ -165,3 +149,10 @@ For historical context, here are the key releases:
 
 * [CleanRL](https://docs.cleanrl.dev/) (PPO Implementation).
 * [JavaCPP](https://github.com/bytedeco/javacpp)
+* [JavaCPP PyTorch](https://github.com/bytedeco/javacpp-presets/tree/master/pytorch)
+
+## AI Use
+
+LLMs wrote the additional JavaAgent that disables features in the PaperMC server jar to improve training performance.
+LLMs wrote the plotting code used for the Release screenshots.
+Everything else is handcrafted.

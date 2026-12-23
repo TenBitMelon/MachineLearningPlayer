@@ -1,15 +1,18 @@
 package com.tenbitmelon.machinelearningplayer.models;
 
 import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
+import org.bytedeco.cuda.cudart.CUevent_st;
 import org.bytedeco.javacpp.FloatPointer;
 import org.bytedeco.pytorch.*;
-import org.bytedeco.pytorch.cuda.CUDAEvent;
+import org.bytedeco.pytorch.cuda.CUDAStream;
 import org.bytedeco.pytorch.global.torch;
+import org.bytedeco.pytorch.global.torch_cuda;
 
 import java.util.Arrays;
 
 import static com.tenbitmelon.machinelearningplayer.environment.Observation.OBSERVATION_SPACE_SIZE;
 import static com.tenbitmelon.machinelearningplayer.environment.ServerObservation.SERVER_OBSERVATION_SPACE_SIZE;
+import static org.bytedeco.cuda.global.cudart.*;
 
 final class RolloutUpload implements AutoCloseable {
     final Tensor observations;
@@ -27,13 +30,14 @@ final class RolloutUpload implements AutoCloseable {
     private final Tensor hostBase;
     private final Tensor gpuBase;
     private final FloatPointer destination;
-    private final CUDAEvent copied = new CUDAEvent();
+    private final CUevent_st copied = new CUevent_st();
     private final ExperimentConfig args;
     private boolean pending;
     private int count;
 
     RolloutUpload(ExperimentConfig args, Device device) {
         this.args = args;
+        cudaEventCreateWithFlags(copied, cudaEventDisableTiming);
 
         flags = args.numEnvs * (OBSERVATION_SPACE_SIZE + SERVER_OBSERVATION_SPACE_SIZE);
         baseSize = flags + 4 * args.numEnvs;
@@ -117,7 +121,7 @@ final class RolloutUpload implements AutoCloseable {
         int length = baseSize + count * (1 + OBSERVATION_SPACE_SIZE + SERVER_OBSERVATION_SPACE_SIZE);
 
         // Waiting for previous read
-        if (pending) copied.synchronize();
+        if (pending) cudaEventSynchronize(copied);
 
         destination.put(packed, 0, length);
 
@@ -129,7 +133,9 @@ final class RolloutUpload implements AutoCloseable {
             }
         }
 
-        copied.record();
+        try (CUDAStream stream = torch_cuda.getCurrentCUDAStream()) {
+            cudaEventRecord(copied, stream.stream());
+        }
         pending = true;
     }
 
@@ -156,8 +162,8 @@ final class RolloutUpload implements AutoCloseable {
 
     @Override
     public void close() {
-        if (pending) copied.synchronize();
-        copied.close();
+        if (pending) cudaEventSynchronize(copied);
+        cudaEventDestroy(copied);
         observations.close();
         serverObservations.close();
         terminated.close();

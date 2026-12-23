@@ -1,32 +1,34 @@
 package com.tenbitmelon.mlpagent;
 
+import org.objectweb.asm.*;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodNode;
+
 import java.lang.instrument.ClassFileTransformer;
 import java.security.MessageDigest;
 import java.security.ProtectionDomain;
 import java.util.*;
 
-import org.objectweb.asm.*;
-import org.objectweb.asm.tree.*;
-
 final class OptimizerTransformer implements ClassFileTransformer {
     private static final String MC = "net/minecraft/";
     private static final String BRIDGE = "com/tenbitmelon/mlpagent/runtime/Hooks";
-    private static final String PREPARE = "(L" + MC + "server/packs/resources/ResourceManager;L" + MC + "util/profiling/ProfilerFiller;)";
     private static final String TICK = "(L" + MC + "world/level/block/state/BlockState;L" + MC + "server/level/ServerLevel;L" + MC + "core/BlockPos;L" + MC + "util/RandomSource;)V";
     private static final String NEIGHBOR = "(L" + MC + "world/level/block/state/BlockState;L" + MC + "world/level/Level;L" + MC + "core/BlockPos;L" + MC + "world/level/block/Block;L" + MC + "world/level/redstone/Orientation;Z)V";
     private static final List<Rule> RULES = rules();
-    static final Set<String> FEATURES = RULES.stream().map(Rule::feature)
+    static final Set<String> FEATURES = java.util.stream.Stream.concat(RULES.stream().map(Rule::feature),
+            java.util.stream.Stream.of("no-legacy-mappings"))
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
     private final Map<String, List<Rule>> targets;
     private final Set<String> enabled;
     private final Properties fingerprints = new Properties();
+
     OptimizerTransformer(Set<String> enabled) throws Exception {
         this.enabled = Set.copyOf(enabled);
         targets = RULES.stream()
             .filter(rule -> enabled.contains(rule.feature))
             .collect(java.util.stream.Collectors.groupingBy(Rule::owner));
 
-        try (var input = getClass().getResourceAsStream("/paper-1.21.5-101.properties")) {
+        try (var input = getClass().getResourceAsStream("/paper-26.4.1-83.properties")) {
             if (input == null) throw new IllegalStateException("Missing Paper fingerprints");
             fingerprints.load(input);
         }
@@ -34,28 +36,32 @@ final class OptimizerTransformer implements ClassFileTransformer {
 
     private static List<Rule> rules() {
         List<Rule> r = new ArrayList<>();
-        r.add(new Rule("recipes", MC + "world/item/crafting/RecipeManager", "prepare", PREPARE + "L" + MC + "world/item/crafting/RecipeMap;", "recipes"));
-        r.add(new Rule("advancements", MC + "server/ServerAdvancementManager", "prepare", PREPARE + "Ljava/util/Map;", "advancements"));
-        r.add(new Rule("functions", MC + "server/ServerFunctionLibrary", "reload", "(L" + MC + "server/packs/resources/PreparableReloadListener$PreparationBarrier;L" + MC + "server/packs/resources/ResourceManager;Ljava/util/concurrent/Executor;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;", "barrier"));
+        for (String feature : List.of("recipes", "advancements")) {
+            r.add(new Rule(feature, MC + "resources/ResourceManagerRegistryLoadTask", "lambda$load$0",
+                "(L" + MC + "resources/FileToIdConverter;)Ljava/util/Map;", "custom"));
+            r.add(new Rule(feature, MC + "tags/TagLoader", "loadTagsForRegistry",
+                "(L" + MC + "server/packs/resources/ResourceManager;L" + MC + "resources/ResourceKey;L" + MC + "tags/TagLoader$ElementLookup;L" + MC + "core/WritableRegistry;Lio/papermc/paper/plugin/lifecycle/event/registrar/ReloadableRegistrarEvent$Cause;)Ljava/util/Map;", "custom"));
+        }
+        r.add(new Rule("functions", MC + "server/ServerFunctionLibrary", "reload", "(L" + MC + "server/packs/resources/PreparableReloadListener$SharedState;Ljava/util/concurrent/Executor;L" + MC + "server/packs/resources/PreparableReloadListener$PreparationBarrier;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;", "barrier"));
         r.add(new Rule("functions", MC + "server/ServerFunctionManager", "tick", "()V", "void"));
         String level = MC + "server/level/ServerLevel";
-        r.add(new Rule("player-move-events", MC + "server/network/ServerGamePacketListenerImpl", "handleMovePlayer", "(L" + MC + "network/protocol/game/ServerboundMovePlayerPacket;)V", "custom"));
+        r.add(new Rule("player-move-events", MC + "server/network/ServerGamePacketListenerImpl", "handlePlayerPositionChange", "(DDDFFZZ)V", "custom"));
         r.add(new Rule("weather", level, "advanceWeatherCycle", "()V", "void"));
         r.add(new Rule("weather", level, "tickPrecipitation", "(L" + MC + "core/BlockPos;)V", "void"));
         r.add(new Rule("weather", MC + "world/level/Level", "isRaining", "()Z", "false"));
         r.add(new Rule("weather", MC + "world/level/Level", "isThundering", "()Z", "false"));
         r.add(new Rule("weather", MC + "world/level/Level", "getRainLevel", "(F)F", "zeroFloat"));
         r.add(new Rule("weather", MC + "world/level/Level", "getThunderLevel", "(F)F", "zeroFloat"));
-        r.add(new Rule("spawning", level, "tickCustomSpawners", "(ZZ)V", "void"));
+        r.add(new Rule("spawning", level, "tickCustomSpawners", "(Z)V", "void"));
         r.add(new Rule("spawning", MC + "world/level/NaturalSpawner", "spawnForChunk", "(L" + MC + "server/level/ServerLevel;L" + MC + "world/level/chunk/LevelChunk;L" + MC + "world/level/NaturalSpawner$SpawnState;Ljava/util/List;)V", "void"));
         r.add(new Rule("spawning", MC + "world/level/BaseSpawner", "serverTick", "(L" + MC + "server/level/ServerLevel;L" + MC + "core/BlockPos;)V", "void"));
         r.add(new Rule("random-ticks", level, "optimiseRandomTick", "(L" + MC + "world/level/chunk/LevelChunk;I)V", "void"));
         String blocks = MC + "world/level/block/";
-        r.add(new Rule("redstone", blocks + "RedStoneWireBlock", "updatePowerStrength", "(L" + MC + "world/level/Level;L" + MC + "core/BlockPos;L" + MC + "world/level/block/state/BlockState;L" + MC + "world/level/redstone/Orientation;Z)V", "void"));
+        r.add(new Rule("redstone", blocks + "RedstoneWireBlock", "updatePowerStrength", "(L" + MC + "world/level/Level;L" + MC + "core/BlockPos;L" + MC + "world/level/block/state/BlockState;L" + MC + "world/level/redstone/Orientation;Z)V", "void"));
         for (String block : List.of("DiodeBlock", "ObserverBlock", "RedstoneTorchBlock")) {
             r.add(new Rule("redstone", blocks + block, "tick", TICK, "void"));
         }
-        for (String block : List.of("RedStoneWireBlock", "DiodeBlock", "RedstoneTorchBlock")) {
+        for (String block : List.of("RedstoneWireBlock", "DiodeBlock", "RedstoneTorchBlock")) {
             r.add(new Rule("redstone", blocks + block, "neighborChanged", NEIGHBOR, "void"));
         }
         r.add(new Rule("fire", blocks + "FireBlock", "tick", TICK, "void"));
@@ -63,9 +69,10 @@ final class OptimizerTransformer implements ClassFileTransformer {
         r.add(new Rule("shape-warmup", MC + "world/level/block/state/BlockBehaviour$BlockStateBase", "initCaches", "(L" + MC + "world/phys/shapes/VoxelShape;Z)V", "void"));
         r.add(new Rule("lazy-diagnostics", MC + "CrashReport", "preload", "()V", "void"));
         r.add(new Rule("lazy-datafixer", MC + "util/datafix/DataFixers", "getDataFixer", "()Lcom/mojang/datafixers/DataFixer;", "lazyFixer"));
+        r.add(new Rule("lazy-datafixer", MC + "util/datafix/DataFixers", "getFileFixer", "()L" + MC + "util/filefix/FileFixerUpper;", "fileFixer"));
         r.add(new Rule("lazy-datafixer", MC + "util/datafix/DataFixers", "optimize", "(Ljava/util/Set;)Ljava/util/concurrent/CompletableFuture;", "future"));
         r.add(new Rule("lazy-datafixer", MC + "SharedConstants", "<clinit>", "()V", "custom"));
-        r.add(new Rule("no-legacy-mappings", "io/papermc/paper/util/MappingEnvironment", "hasMappings", "()Z", "false"));
+        // 26.1+ no longer has legacy mappings. Keep the old switch as a documented no-op.
         r.add(new Rule("lighting", MC + "world/level/block/state/BlockBehaviour$BlockStateBase", "initCache", "()V", "custom"));
         r.add(new Rule("support-cache", MC + "world/level/block/state/BlockBehaviour$BlockStateBase$Cache", "isFaceSturdy", "(L" + MC + "core/Direction;L" + MC + "world/level/block/SupportType;)Z", "custom"));
         String star = "ca/spottedleaf/moonrise/patches/starlight/light/";
@@ -130,22 +137,13 @@ final class OptimizerTransformer implements ClassFileTransformer {
                 method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/util/BitSet", "set", "(I)V", false);
                 method.visitInsn(Opcodes.RETURN);
             }
-            case "recipes" -> {
-                method.visitMethodInsn(Opcodes.INVOKESTATIC, "java/util/List", "of", "()Ljava/util/List;", true);
-                method.visitMethodInsn(Opcodes.INVOKESTATIC, MC + "world/item/crafting/RecipeMap", "create", "(Ljava/lang/Iterable;)L" + MC + "world/item/crafting/RecipeMap;", false);
-                method.visitInsn(Opcodes.ARETURN);
-            }
-            case "advancements" -> {
-                method.visitMethodInsn(Opcodes.INVOKESTATIC, "java/util/Map", "of", "()Ljava/util/Map;", true);
-                method.visitInsn(Opcodes.ARETURN);
-            }
             case "future" -> {
                 method.visitInsn(Opcodes.ACONST_NULL);
                 method.visitMethodInsn(Opcodes.INVOKESTATIC, "java/util/concurrent/CompletableFuture", "completedFuture", "(Ljava/lang/Object;)Ljava/util/concurrent/CompletableFuture;", false);
                 method.visitInsn(Opcodes.ARETURN);
             }
             case "barrier" -> {
-                method.visitVarInsn(Opcodes.ALOAD, 1);
+                method.visitVarInsn(Opcodes.ALOAD, 3);
                 method.visitInsn(Opcodes.ACONST_NULL);
                 method.visitMethodInsn(Opcodes.INVOKEINTERFACE, MC + "server/packs/resources/PreparableReloadListener$PreparationBarrier", "wait", "(Ljava/lang/Object;)Ljava/util/concurrent/CompletableFuture;", true);
                 method.visitInsn(Opcodes.ARETURN);
@@ -167,6 +165,13 @@ final class OptimizerTransformer implements ClassFileTransformer {
                 method.visitLdcInsn(Type.getObjectType(MC + "util/datafix/DataFixers"));
                 method.visitMethodInsn(Opcodes.INVOKESTATIC, BRIDGE, "lazyFixer", "(Ljava/lang/Class;)Ljava/lang/Object;", false);
                 method.visitTypeInsn(Opcodes.CHECKCAST, "com/mojang/datafixers/DataFixer");
+                method.visitInsn(Opcodes.ARETURN);
+            }
+            case "fileFixer" -> {
+                method.visitLdcInsn(Type.getObjectType(MC + "util/datafix/DataFixers"));
+                method.visitLdcInsn("FILE_FIXER");
+                method.visitMethodInsn(Opcodes.INVOKESTATIC, BRIDGE, "fixerField", "(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Object;", false);
+                method.visitTypeInsn(Opcodes.CHECKCAST, MC + "util/filefix/FileFixerUpper");
                 method.visitInsn(Opcodes.ARETURN);
             }
             default -> throw new IllegalArgumentException(body);
@@ -201,12 +206,6 @@ final class OptimizerTransformer implements ClassFileTransformer {
         for (Rule rule : rules) {
             MethodNode method = node.methods.stream().filter(m -> m.name.equals(rule.name)
                 && m.desc.equals(rule.descriptor)).findFirst().orElse(null);
-
-            if (rule.body.equals("advancements")) {
-                if (method != null) throw new IllegalStateException("Unexpected advancement prepare override");
-                method = new MethodNode(Opcodes.ACC_PROTECTED, rule.name, rule.descriptor, null, null);
-                node.methods.add(method);
-            }
 
             if (method == null) throw new IllegalStateException("Missing target " + rule);
 

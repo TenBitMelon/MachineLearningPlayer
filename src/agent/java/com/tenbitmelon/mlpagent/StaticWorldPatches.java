@@ -1,9 +1,9 @@
 package com.tenbitmelon.mlpagent;
 
-import java.util.Set;
-
-import org.objectweb.asm.*;
+import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.*;
+
+import java.util.Set;
 
 final class StaticWorldPatches implements Opcodes {
     private static final String BASE = "net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase";
@@ -13,6 +13,7 @@ final class StaticWorldPatches implements Opcodes {
     private StaticWorldPatches() {}
 
     static void apply(ClassNode node, Set<String> enabled) {
+        registryResources(node, enabled);
         if (enabled.contains("lazy-datafixer") && node.name.equals("net/minecraft/SharedConstants")) {
             if (node.fields.stream().noneMatch(f -> f.name.equals("CHECK_DATA_FIXER_SCHEMA") && f.desc.equals("Z"))) {
                 throw new IllegalStateException("Missing vanilla schema-validation flag");
@@ -36,20 +37,66 @@ final class StaticWorldPatches implements Opcodes {
         if (enabled.contains("support-cache") && node.name.equals(BASE + "$Cache")) support(node);
 
         if (enabled.contains("lazy-datafixer") && node.name.equals("net/minecraft/util/datafix/DataFixers")) {
-            int changed = 0;
-
-            for (var method : node.methods)
-                if (method.name.equals("<clinit>")) {
-                    for (var instruction : method.instructions.toArray()) {
-                        if (instruction instanceof MethodInsnNode call && call.owner.equals(node.name) && call.name.equals("createFixerUpper")) {
-                            method.instructions.set(call, new InsnNode(ACONST_NULL));
-                            changed++;
-                        }
-                    }
-                }
-
-            if (changed != 1) throw new IllegalStateException("Datafixer initializer shape changed");
+            lazyFixers(node);
         }
+    }
+
+    private static void registryResources(ClassNode node, Set<String> enabled) {
+        boolean resources = node.name.equals("net/minecraft/resources/ResourceManagerRegistryLoadTask");
+        boolean tags = node.name.equals("net/minecraft/tags/TagLoader");
+        if (!resources && !tags) return;
+        MethodNode method = node.methods.stream().filter(m -> resources
+            ? m.name.equals("lambda$load$0") && m.desc.equals("(Lnet/minecraft/resources/FileToIdConverter;)Ljava/util/Map;")
+            : m.name.equals("loadTagsForRegistry")).findFirst().orElseThrow();
+        InsnList guard = new InsnList();
+        for (String feature : java.util.List.of("recipes", "advancements")) {
+            if (!enabled.contains(feature)) continue;
+            LabelNode next = new LabelNode();
+            guard.add(new VarInsnNode(ALOAD, resources ? 0 : 1));
+            if (resources)
+                guard.add(new MethodInsnNode(INVOKEVIRTUAL, node.name, "registryKey", "()Lnet/minecraft/resources/ResourceKey;", false));
+            guard.add(new FieldInsnNode(GETSTATIC, "net/minecraft/core/registries/Registries",
+                feature.equals("recipes") ? "RECIPE" : "ADVANCEMENT", "Lnet/minecraft/resources/ResourceKey;"));
+            guard.add(new JumpInsnNode(IF_ACMPNE, next));
+            guard.add(new MethodInsnNode(INVOKESTATIC, "java/util/Map", "of", "()Ljava/util/Map;", true));
+            guard.add(new InsnNode(ARETURN));
+            guard.add(next);
+            guard.add(new FrameNode(F_SAME, 0, null, 0, null));
+        }
+        method.instructions.insert(guard);
+    }
+
+    private static void lazyFixers(ClassNode node) {
+        MethodNode clinit = node.methods.stream().filter(m -> m.name.equals("<clinit>")).findFirst().orElseThrow();
+        FieldInsnNode boundary = null;
+        int writes = 0;
+        for (var instruction : clinit.instructions) {
+            if (instruction instanceof FieldInsnNode field && field.owner.equals(node.name) && field.getOpcode() == PUTSTATIC) {
+                if (field.name.equals("SAME_NAMESPACED")) boundary = field;
+                if (field.name.equals("DATA_FIXER") || field.name.equals("FILE_FIXER")) writes++;
+            }
+        }
+        if (boundary == null || writes != 2 || !clinit.tryCatchBlocks.isEmpty()) {
+            throw new IllegalStateException("Data/file fixer initializer shape changed");
+        }
+        // Keep schema factories in <clinit>; defer the original engine construction unchanged.
+        MethodNode factory = new MethodNode(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC,
+            "mlp$initializeFixers", "()V", null, null);
+        for (var instruction = boundary.getNext(); instruction != null; ) {
+            var next = instruction.getNext();
+            clinit.instructions.remove(instruction);
+            factory.instructions.add(instruction);
+            instruction = next;
+        }
+        // Local-variable scopes can straddle the split. The moved code is straight-line.
+        if (clinit.localVariables != null) clinit.localVariables.clear();
+        clinit.visibleLocalVariableAnnotations = null;
+        clinit.invisibleLocalVariableAnnotations = null;
+        clinit.instructions.add(new InsnNode(RETURN));
+        for (var field : node.fields) {
+            if (field.name.equals("DATA_FIXER") || field.name.equals("FILE_FIXER")) field.access &= ~ACC_FINAL;
+        }
+        node.methods.add(factory);
     }
 
     private static void lighting(ClassNode node) {
@@ -82,7 +129,7 @@ final class StaticWorldPatches implements Opcodes {
 
         setInt(replacement, "solidRender", "Z", false);
         setInt(replacement, "propagatesSkylightDown", "Z", true);
-        setInt(replacement, "lightBlock", "I", false);
+        setInt(replacement, "lightDampening", "I", false);
         setInt(replacement, "isConditionallyFullOpaque", "Z", false);
 
         method.instructions.insertBefore(after, replacement);

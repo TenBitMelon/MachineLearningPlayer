@@ -18,7 +18,17 @@ import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.craftbukkit.entity.CraftEntity;
+import org.bukkit.entity.EntitySnapshot;
 import org.bukkit.entity.EntityType;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.util.Vector;
 import org.bytedeco.javacpp.PointerScope;
 import org.bytedeco.pytorch.Device;
 import org.bytedeco.pytorch.NoGradGuard;
@@ -51,6 +61,7 @@ public final class EvaluationManager {
     private static String status = "Load a checkpoint with /ml load";
     private static Component lastSummary = Component.text("No evaluation match selected.");
     private static Loaded soloSelection;
+    private static SoloEvaluationTarget soloTarget;
 
     private static EvaluationConfig args;
     private static Path output = Path.of("evaluations");
@@ -85,7 +96,7 @@ public final class EvaluationManager {
 
         dummy = (LivingEntity) ((CraftEntity) WORLD.spawnEntity(new Location(WORLD,
             environment.centerPosition.x, 12, environment.centerPosition.z), EntityType.ARMOR_STAND)).getHandle();
-        dummy.setInvulnerable(true);
+        dummy.setPermanentlyInvulnerable(true);
         environment.setTarget(dummy);
         opponentEnvironment.setTarget(dummy);
 
@@ -222,6 +233,7 @@ public final class EvaluationManager {
 
         environment.setTarget(b == null ? target : opponentEnvironment.agent);
         if (b != null && environment.agent != null) opponentEnvironment.setTarget(environment.agent);
+        if (b == null) soloTarget = new SoloEvaluationTarget(target);
 
         String id = UUID.randomUUID().toString();
         EvaluationLogger.Competitor other = b == null
@@ -366,14 +378,7 @@ public final class EvaluationManager {
             environment.setTarget(opponentEnvironment.agent);
             opponentEnvironment.setTarget(environment.agent);
         } else {
-            LivingEntity target = environment.targetEntity;
-            if (target.isRemoved()) throw new IllegalStateException("Solo opponent was removed. Select a new target.");
-
-            target.setHealth(target.getMaxHealth());
-            target.invulnerableTime = 0;
-            if (target == dummy) {
-                target.getBukkitEntity().teleport(new Location(WORLD, environment.centerPosition.x, 12, environment.centerPosition.z));
-            }
+            environment.setTarget(soloTarget.reset());
         }
 
         if (second != null) environment.resetPair(opponentEnvironment, 0);
@@ -409,6 +414,10 @@ public final class EvaluationManager {
         if (opponentEnvironment != null && opponentEnvironment.agent != null)
             opponentEnvironment.agent.setEvaluationAlias(null);
         soloSelection = null;
+        if (soloTarget != null) {
+            soloTarget.close();
+            soloTarget = null;
+        }
         needsPostTickStep = false;
         initialized = false;
         status = "Evaluation stopped";
@@ -527,4 +536,93 @@ public final class EvaluationManager {
             }
         }
     }
+
+    static final class SoloEvaluationTarget implements Listener, AutoCloseable {
+        private final Location location;
+        private final EntitySnapshot snapshot;
+        private final ItemStack[] inventory;
+        private final EnumMap<EquipmentSlot, ItemStack> equipment = new EnumMap<>(EquipmentSlot.class);
+        private final int heldSlot;
+        private final boolean invulnerable;
+        private org.bukkit.entity.LivingEntity entity;
+
+        SoloEvaluationTarget(LivingEntity target) {
+            entity = target.getBukkitEntity();
+            location = entity.getLocation().clone();
+            invulnerable = entity.isMarkedInvulnerable();
+
+            if (entity instanceof Player player) {
+                snapshot = null;
+                inventory = copyItems(player.getInventory().getContents());
+                heldSlot = player.getInventory().getHeldItemSlot();
+            } else {
+                snapshot = entity.createSnapshot();
+                if (snapshot == null)
+                    throw new IllegalArgumentException("This opponent cannot be restored between episodes.");
+                inventory = null;
+                heldSlot = 0;
+                if (entity.getEquipment() != null) {
+                    for (EquipmentSlot slot : EquipmentSlot.values()) {
+                        equipment.put(slot, entity.getEquipment().getItem(slot).clone());
+                    }
+                }
+            }
+
+            Bukkit.getPluginManager().registerEvents(this, PLUGIN);
+        }
+
+        private static ItemStack[] copyItems(ItemStack[] items) {
+            return Arrays.stream(items).map(item -> item == null ? null : item.clone()).toArray(ItemStack[]::new);
+        }
+
+        LivingEntity reset() {
+            if (entity instanceof Player player) {
+                if (player.isDead()) player.spigot().respawn();
+                player.getInventory().setContents(copyItems(inventory));
+                player.getInventory().setHeldItemSlot(heldSlot);
+                player.setFoodLevel(20);
+                player.setSaturation(5);
+                player.setExhaustion(0);
+            } else {
+                if (entity.isDead()) {
+                    entity.remove();
+                    entity = (org.bukkit.entity.LivingEntity) snapshot.createEntity(location);
+                } else if (!entity.isValid()) {
+                    throw new IllegalStateException("Solo opponent was removed. Select a new target.");
+                }
+                if (entity.getEquipment() != null) {
+                    equipment.forEach((slot, item) -> entity.getEquipment().setItem(slot, item.clone()));
+                }
+            }
+
+            entity.teleport(location);
+            entity.setVelocity(new Vector());
+            entity.setFallDistance(0);
+            entity.setFireTicks(0);
+            entity.setFreezeTicks(0);
+            entity.setRemainingAir(entity.getMaximumAir());
+            entity.setInvulnerable(invulnerable);
+
+            LivingEntity handle = (LivingEntity) ((CraftEntity) entity).getHandle();
+            handle.stopUsingItem();
+            handle.removeAllEffects();
+            handle.setAbsorptionAmount(0);
+            handle.setHealth(handle.getMaxHealth());
+            handle.setInvulnerableTime(0);
+            handle.hurtTime = 0;
+
+            return handle;
+        }
+
+        @EventHandler(priority = EventPriority.HIGHEST)
+        public void onRespawn(PlayerRespawnEvent event) {
+            if (event.getPlayer().equals(entity)) event.setRespawnLocation(location);
+        }
+
+        @Override
+        public void close() {
+            HandlerList.unregisterAll(this);
+        }
+    }
+
 }

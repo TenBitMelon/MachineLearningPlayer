@@ -3,7 +3,6 @@ package com.tenbitmelon.machinelearningplayer.agent;
 import com.mojang.authlib.GameProfile;
 import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.ControlsWindow;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.Control;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.TextControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
 import com.tenbitmelon.machinelearningplayer.environment.Action;
@@ -25,14 +24,14 @@ import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ClientDebugInfo;
 import net.minecraft.server.network.CommonListenerCookie;
-import net.minecraft.server.players.GameProfileCache;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -43,7 +42,10 @@ import org.bukkit.craftbukkit.CraftWorld;
 import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.joml.Vector3d;
 
-import java.util.*;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
@@ -91,33 +93,13 @@ public class Agent extends ServerPlayer {
         // -- Stolen from Carpet Mod: https://github.com/gnembon/fabric-carpet --
 
         ServerLevel worldIn = server.overworld();
-        GameProfileCache.setUsesAuthentication(false);
-        GameProfile gameprofile = null;
-        try {
-            // gameprofile = server.getProfileCache().get(username).orElse(null); // findByName  .orElse(null)
-        } finally {
-            GameProfileCache.setUsesAuthentication(server.isDedicatedServer() && server.usesAuthentication());
-        }
-        if (gameprofile == null) {
-            gameprofile = new GameProfile(UUIDUtil.createOfflinePlayerUUID(username), username);
-        }
-        GameProfile finalGP = gameprofile;
-        String name = gameprofile.getName();
+        GameProfile gameprofile = new GameProfile(UUIDUtil.createOfflinePlayerUUID(username), username);
 
-        // SkullBlockEntity.fetchGameProfile(name).whenCompleteAsync((p, t) -> {
-        //     if (t != null) {
-        //         agentFuture.completeExceptionally(t);
-        //         return;
-        //     }
-
-        GameProfile current = finalGP;
-        // if (p.isPresent()) {
-        //     current = p.get();
-        // }
-
-        Agent instance = new Agent(server, worldIn, current, ClientInformation.createDefault());
+        Agent instance = new Agent(server, worldIn, gameprofile, ClientInformation.createDefault());
         instance.snapTo(location.getX(), location.getY(), location.getZ(), 0.0f, 0.0f);
-        server.getPlayerList().placeNewPlayer(new FakeClientConnection(PacketFlow.SERVERBOUND, instance), instance, new CommonListenerCookie(current, 0, instance.clientInformation(), false));
+
+        server.getPlayerList().placeNewPlayer(new FakeClientConnection(PacketFlow.SERVERBOUND, instance), instance, new CommonListenerCookie(gameprofile, 0, instance.clientInformation(), false, new ClientDebugInfo(), new java.util.HashSet<>(), new io.papermc.paper.util.KeepAlive()));
+        instance.stopRiding();
         instance.snapTo(location.getX(), location.getY(), location.getZ(), 0.0f, 0.0f);
         instance.teleportTo(worldIn, location.getX(), location.getY(), location.getZ(), Set.of(), 0.0f, 0.0f, true);
         instance.setEvaluationAlias(null);
@@ -128,21 +110,18 @@ public class Agent extends ServerPlayer {
         server.getPlayerList().broadcastAll(new ClientboundRotateHeadPacket(instance, (byte) (instance.yHeadRot * 256 / 360)));
         server.getPlayerList().broadcastAll(ClientboundEntityPositionSyncPacket.of(instance));
         instance.entityData.set(DATA_PLAYER_MODE_CUSTOMISATION, (byte) 0x7f); // show all model layers (incl. capes)
-        // instance.debugWindow.setAnchor(Bukkit.getEntity(instance.getUUID()));
         if (instance.debugWindow != null)
             instance.debugWindow.setPosition(new Vector3d(instance.getX(), instance.getY() + 3, instance.getZ()));
 
         instance.ready = true;
 
         agentFuture.complete(instance);
-        // }, server);
-
         return agentFuture;
     }
 
     public Component displayLabel() {
         String suffix = evaluationAlias == null ? "" : " (" + evaluationAlias + ")";
-        return Component.text(getGameProfile().getName() + suffix, nameColor);
+        return Component.text(getGameProfile().name() + suffix, nameColor);
     }
 
     public void setEvaluationAlias(String alias) {
@@ -188,7 +167,6 @@ public class Agent extends ServerPlayer {
         // addDisplayLine("Opp On Ground", formatFloatArray(observation.opponentOnGround()));
         // addDisplayLine("Opp Invulnerabi", formatFloatArray(observation.opponentInvulnerability()));
 
-        // todo make like image
         float[] heightMap = observation.localHeightMap();
         addDisplayLine("Heightmap", "");
         for (int row = 0; row < 7; row++) {
@@ -218,7 +196,7 @@ public class Agent extends ServerPlayer {
     public void kill(net.minecraft.network.chat.Component reason) {
         shakeOff();
 
-        this.getServer().schedule(new TickTask(this.getServer().getTickCount(), () -> {
+        this.level().getServer().schedule(new TickTask(this.level().getServer().getTickCount(), () -> {
             this.connection.onDisconnect(new DisconnectionDetails(reason));
         }));
     }
@@ -229,9 +207,9 @@ public class Agent extends ServerPlayer {
 
         // LOGGER.info("Agent {} tick", this.getName().getString()); // AGENTS GET TICKED BEFORE the loop tick
         actionPack.onUpdate();
-        if (this.getServer().getTickCount() % 10 == 0) {
+        if (this.level().getServer().getTickCount() % 10 == 0) {
             this.connection.resetPosition();
-            this.serverLevel().getChunkSource().move(this);
+            this.level().getChunkSource().move(this);
         }
         try {
             super.tick();
@@ -269,8 +247,8 @@ public class Agent extends ServerPlayer {
     }
 
     @Override
-    protected void checkFallDamage(double y, boolean onGround, BlockState state, BlockPos pos) {
-        doCheckFallDamage(0.0, y, 0.0, onGround);
+    public boolean isClientAuthoritative() {
+        return false;
     }
 
     @Override
@@ -280,22 +258,22 @@ public class Agent extends ServerPlayer {
         }
 
         Vec3 movementBeforeHit = getDeltaMovement();
-        boolean impulseBeforeHit = hasImpulse;
+        boolean impulseBeforeHit = needsSync;
         float blockedBeforeHit = damageBlockedThisTick;
         boolean hurt = super.hurtServer(level, damageSource, amount);
         if (!hurt && damageBlockedThisTick > blockedBeforeHit) {
             // Blocked arrows can still change server velocity without sending client knockback.
             // Agents simulate movement on the server, so discard that push but keep existing motion.
             setDeltaMovement(movementBeforeHit);
-            hasImpulse = impulseBeforeHit;
+            needsSync = impulseBeforeHit;
         }
         return hurt;
     }
 
     @Override
-    public void blockingItemEffects(ServerLevel level, DamageSource damageSource, float f) {
-        super.blockingItemEffects(level, damageSource, f);
-        this.damageBlockedThisTick += f;
+    public void blockingItemEffects(ServerLevel level, DamageSource source, float damage, float damageBlocked) {
+        super.blockingItemEffects(level, source, damage, damageBlocked);
+        this.damageBlockedThisTick += damageBlocked;
     }
 
     public float damageBlocked() {
@@ -328,7 +306,7 @@ public class Agent extends ServerPlayer {
         this.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
         this.reset();
         this.actionPack.stopAll();
-        this.invulnerableTime = 0;
+        setInvulnerableTime(0);
 
         float yRot = (float) ((Math.random() - 0.5f) * yawDeviation); // Yaw
         float xRot = (float) (Math.random() * 180.0f - 90.0f); // Pitch

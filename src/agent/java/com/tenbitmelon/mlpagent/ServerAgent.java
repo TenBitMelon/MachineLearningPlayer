@@ -20,20 +20,8 @@ public final class ServerAgent {
 
         if (features.isEmpty()) return;
 
-        if (features.contains("no-legacy-mappings")) {
-            try (var files = Files.list(Path.of("plugins"))) {
-                for (Path plugin : files.filter(p -> p.toString().endsWith(".jar") && Files.isRegularFile(p)).toList()) {
-                    try (JarFile jar = new JarFile(plugin.toFile())) {
-                        var manifest = jar.getManifest();
-                        if (manifest == null || !"mojang".equals(manifest.getMainAttributes().getValue("paperweight-mappings-namespace"))) {
-                            throw new IllegalStateException("no-legacy-mappings requires Mojang-mapped plugins: " + plugin);
-                        }
-                    }
-                }
-            }
-        }
-
-        if (features.contains("lazy-datafixer") || features.contains("player-move-events")) installBootstrapBridge(instrumentation);
+        if (features.contains("lazy-datafixer") || features.contains("player-move-events"))
+            installBootstrapBridge(instrumentation);
         instrumentation.addTransformer(new OptimizerTransformer(features));
 
         System.err.println("[MLP Agent] enabled=" + features);

@@ -7,7 +7,7 @@ import com.tenbitmelon.machinelearningplayer.util.TextDisplayBuilder;
 import com.tenbitmelon.machinelearningplayer.util.Utils;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
-import org.bukkit.Location;
+import org.bukkit.craftbukkit.entity.CraftTextDisplay;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -158,10 +158,12 @@ public class ControlsWindow extends UIElement {
         if (blockUpdate()) return;
         super.setPosition(position, direction);
 
-        display.teleport(new Location(WORLD, position.x, position.y, position.z));
         display.setRotation((float) direction - 180, 0);
-        displayBack.teleport(new Location(WORLD, position.x, position.y, position.z));
         displayBack.setRotation((float) direction - 180, 0);
+        net.minecraft.world.entity.Display.TextDisplay displayHandle = ((CraftTextDisplay) display).getHandle();
+        net.minecraft.world.entity.Display.TextDisplay displayBackHandle = ((CraftTextDisplay) displayBack).getHandle();
+        displayHandle.snapTo(position.x, position.y, position.z);
+        displayBackHandle.snapTo(position.x, position.y, position.z);
 
         dirty = true;
     }

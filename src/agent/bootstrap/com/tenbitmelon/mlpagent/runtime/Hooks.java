@@ -5,7 +5,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class Hooks {
     // NMS cannot resolve classes defined by a plugin's child class loader.
-    // Cache the hierarchy check without retaining unloaded plugin class loaders.
     private static final ClassValue<Boolean> AGENT_TYPES = new ClassValue<>() {
         @Override
         protected Boolean computeValue(Class<?> type) {
@@ -23,6 +22,21 @@ public final class Hooks {
         return player != null && AGENT_TYPES.get(player.getClass());
     }
 
+    public static Object fixerField(Class<?> owner, String name) throws ReflectiveOperationException {
+        synchronized (owner) {
+            var fileFixer = owner.getDeclaredField("FILE_FIXER");
+            fileFixer.setAccessible(true);
+            if (fileFixer.get(null) == null) {
+                var factory = owner.getDeclaredMethod("mlp$initializeFixers");
+                factory.setAccessible(true);
+                factory.invoke(null);
+            }
+            var field = owner.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(null);
+        }
+    }
+
     public static Object lazyFixer(Class<?> owner) {
         return LAZY_FIXERS.computeIfAbsent(owner, type -> {
             try {
@@ -33,9 +47,7 @@ public final class Hooks {
 
                         private synchronized Object real() throws ReflectiveOperationException {
                             if (real == null) {
-                                var factory = type.getDeclaredMethod("createFixerUpper");
-                                factory.setAccessible(true);
-                                Object result = factory.invoke(null);
+                                Object result = fixerField(type, "DATA_FIXER");
                                 real = result.getClass().getMethod("fixer").invoke(result);
                             }
 

@@ -5,6 +5,8 @@ import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.Control;
 import com.tenbitmelon.machinelearningplayer.util.InteractionBuilder;
 import com.tenbitmelon.machinelearningplayer.util.TextDisplayBuilder;
 import org.bukkit.Color;
+import org.bukkit.craftbukkit.entity.CraftInteraction;
+import org.bukkit.craftbukkit.entity.CraftTextDisplay;
 import org.bukkit.entity.*;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.util.Vector;
@@ -45,8 +47,10 @@ public abstract class UIElement {
         if (blockUpdate()) return;
         this.direction = direction;
         this.position = position;
-        anchorText.teleport(anchorText.getLocation().set(position.x, position.y - 0.3, position.z));
-        anchorInteraction.teleport(anchorInteraction.getLocation().set(position.x, position.y - 0.25, position.z));
+        net.minecraft.world.entity.Display.TextDisplay anchorTextHandle = ((CraftTextDisplay) anchorText).getHandle();
+        net.minecraft.world.entity.Interaction anchorInteractionHandle = ((CraftInteraction) anchorInteraction).getHandle();
+        anchorTextHandle.snapTo(position.x, position.y - 0.3, position.z);
+        anchorInteractionHandle.snapTo(position.x, position.y - 0.25, position.z);
     }
 
     public boolean blockUpdate() {

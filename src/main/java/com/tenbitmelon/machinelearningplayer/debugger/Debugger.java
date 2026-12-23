@@ -24,10 +24,7 @@ import org.joml.Vector3d;
 import org.slf4j.event.Level;
 
 import java.lang.reflect.Field;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
+import java.util.*;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.*;
 
@@ -35,11 +32,21 @@ public class Debugger {
 
     public static final HashMap<UUID, UIElement> AWAITING_ANCHOR = new HashMap<>();
     public static final HashMap<UUID, UIElement> DRAGGED_ELEMENTS = new HashMap<>();
-    public static final ControlsWindow mainDebugWindow;
     static final ArrayList<UIElement> elements = new ArrayList<>();
-    private static boolean enabled = true;
+    public static ControlsWindow mainDebugWindow = null;
+    private static boolean enabled = false;
 
-    static {
+    private Debugger() {
+        throw new IllegalStateException("Utility class");
+    }
+
+    public static void addElement(UIElement element) {
+        if (isEnabled()) elements.add(element);
+    }
+
+    public static void start() {
+        if (enabled) return;
+        enabled = true;
         mainDebugWindow = new ControlsWindow();
         mainDebugWindow.addText("ML Player Debugger", "Author: TenBitMelon");
         mainDebugWindow.addText(" ");
@@ -89,18 +96,6 @@ public class Debugger {
         mainDebugWindow.setPosition(new Vector3d(16, 3, 16));
     }
 
-    private Debugger() {
-        throw new IllegalStateException("Utility class");
-    }
-
-    public static void addElement(UIElement element) {
-        if (isEnabled()) elements.add(element);
-    }
-
-    public static void start() {
-        //    Later add a restore from file
-    }
-
     public static boolean isEnabled() {
         return enabled;
     }
@@ -114,15 +109,19 @@ public class Debugger {
         AWAITING_ANCHOR.clear();
         DRAGGED_ELEMENTS.clear();
 
-        ClickCallbackProviderImpl.CallbackManager callbackManager = ClickCallbackProviderImpl.CALLBACK_MANAGER;
-
+        ClickCallbackProviderImpl.AdventureClick callbackManager = ClickCallbackProviderImpl.ADVENTURE_CLICK_MANAGER;
+        Class<?> managerClass = callbackManager.getClass().getSuperclass();
         try {
-            Field callbacksField = callbackManager.getClass().getDeclaredField("callbacks");
+            Field callbacksField = managerClass.getDeclaredField("callbacks");
+            Field queueField = managerClass.getDeclaredField("queue");
             callbacksField.setAccessible(true);
-            Map<?, ?> callbacksMap = (Map<?, ?>) callbacksField.get(callbackManager);
-            callbacksMap.clear();
-        } catch (NoSuchFieldException | IllegalAccessException e) {
-            throw new RuntimeException(e);
+            queueField.setAccessible(true);
+            Map<?, ?> callbacks = (Map<?, ?>) callbacksField.get(callbackManager);
+            Queue<?> queue = (Queue<?>) queueField.get(callbackManager);
+            queue.clear();
+            callbacks.clear();
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            PLUGIN.getLogger().log(java.util.logging.Level.WARNING, "Could not clear Paper Adventure callbacks", e);
         }
     }
 

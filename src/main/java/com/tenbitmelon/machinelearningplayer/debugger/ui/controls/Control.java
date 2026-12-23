@@ -1,14 +1,16 @@
 package com.tenbitmelon.machinelearningplayer.debugger.ui.controls;
 
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.tenbitmelon.machinelearningplayer.util.InteractionBuilder;
 import com.tenbitmelon.machinelearningplayer.util.Utils;
+import io.papermc.paper.adventure.PaperAdventure;
+import io.papermc.paper.adventure.providers.ClickCallbackProviderImpl;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.ShadowColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.apache.commons.lang3.tuple.MutableTriple;
-import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Interaction;
@@ -17,17 +19,14 @@ import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.jetbrains.annotations.NotNull;
 import org.joml.Vector3d;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.WORLD;
 
 public abstract class Control {
     public static final float DISPLAY_PIXEL_WIDTH = (1f / 40f);
     public static final ShadowColor HOVERED_SHADOW = ShadowColor.shadowColor(0, 0, 0, 255);
-    private final HashMap<UUID, ClickEvent> interactionEntityToClickEvent = new HashMap<>();
+    private final HashMap<UUID, ClickEvent<ClickEvent.Payload.Custom>> interactionEntityToClickEvent = new HashMap<>();
     private final HashMap<UUID, Interaction> uuidToInteraction = new HashMap<>();
     public Component label;
     protected boolean hovered = false;
@@ -74,7 +73,7 @@ public abstract class Control {
                 row.append(values.get(i));
             }
         }
-        
+
         return row.build();
     }
 
@@ -100,7 +99,7 @@ public abstract class Control {
 
         // Reuse existing interactions and update their click events and positions
         for (int i = 0; i < Math.min(neededInteractions, currentInteractions); i++) {
-            MutableTriple<Integer, Integer, ClickEvent> clickEvent = clickEvents.get(i).bounds();
+            MutableTriple<Integer, Integer, ClickEvent<ClickEvent.Payload.Custom>> clickEvent = clickEvents.get(i).bounds();
             Interaction interaction = uuidToInteraction.get(uuids.get(i));
             interactionEntityToClickEvent.put(interaction.getUniqueId(), clickEvent.getRight());
 
@@ -114,7 +113,7 @@ public abstract class Control {
         // Create new interactions if we need more
         if (neededInteractions > currentInteractions) {
             for (int i = currentInteractions; i < neededInteractions; i++) {
-                MutableTriple<Integer, Integer, ClickEvent> clickEvent = clickEvents.get(i).bounds();
+                MutableTriple<Integer, Integer, ClickEvent<ClickEvent.Payload.Custom>> clickEvent = clickEvents.get(i).bounds();
                 float interactionWidth = (clickEvent.getMiddle() - clickEvent.getLeft()) * DISPLAY_PIXEL_WIDTH;
 
                 Interaction interaction = new InteractionBuilder(WORLD)
@@ -142,7 +141,7 @@ public abstract class Control {
         }
     }
 
-    private void updateInteractionPosition(Interaction interaction, MutableTriple<Integer, Integer, ClickEvent> clickEvent, int lineWidth, Vector3d position, double direction, int line, float interactionWidth) {
+    private void updateInteractionPosition(Interaction interaction, MutableTriple<Integer, Integer, ClickEvent<ClickEvent.Payload.Custom>> clickEvent, int lineWidth, Vector3d position, double direction, int line, float interactionWidth) {
         Vector3d planarPosition = new Vector3d(
             (1 - lineWidth / 2.0 + clickEvent.getLeft()) * DISPLAY_PIXEL_WIDTH + interactionWidth / 2f,
             (line - 1) * 10 * DISPLAY_PIXEL_WIDTH,
@@ -168,9 +167,18 @@ public abstract class Control {
         if (event.getRightClicked() instanceof Interaction interaction) {
             UUID interactionId = interaction.getUniqueId();
             if (interactionEntityToClickEvent.containsKey(interactionId)) {
-                ClickEvent clickEvent = interactionEntityToClickEvent.get(interactionId);
+                ClickEvent<ClickEvent.Payload.Custom> clickEvent = interactionEntityToClickEvent.get(interactionId);
                 if (clickEvent != null) {
-                    Bukkit.dispatchCommand(event.getPlayer(), clickEvent.value().substring(1));
+                    ClickEvent.Payload.Custom payload = (ClickEvent.Payload.Custom) clickEvent.payload();
+                    try {
+                        ClickCallbackProviderImpl.ADVENTURE_CLICK_MANAGER.tryRunCallback(
+                            event.getPlayer(), PaperAdventure.asVanilla(payload.key()),
+                            payload.nbt() == null ? Optional.empty()
+                                : Optional.of(payload.nbt().get(PaperAdventure.NBT_CODEC))
+                        );
+                    } catch (CommandSyntaxException e) {
+                        throw new IllegalArgumentException("Invalid Paper click callback NBT", e);
+                    }
                     return true;
                 }
             }
@@ -194,5 +202,5 @@ public abstract class Control {
         clearAllInteractions();
     }
 
-    private record ClickSpan(MutableTriple<Integer, Integer, ClickEvent> bounds, int line) {}
+    private record ClickSpan(MutableTriple<Integer, Integer, ClickEvent<ClickEvent.Payload.Custom>> bounds, int line) {}
 }
