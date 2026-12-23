@@ -17,9 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static com.tenbitmelon.machinelearningplayer.MachineLearningPlayer.LOGGER;
-import static com.tenbitmelon.machinelearningplayer.environment.Action.OFFSET_LOOK_CHANGE;
-import static com.tenbitmelon.machinelearningplayer.environment.Action.ROTATION_DEGREES_PER_UNIT;
-import static com.tenbitmelon.machinelearningplayer.environment.Action.SIZE_LOOK_CHANGE;
+import static com.tenbitmelon.machinelearningplayer.environment.Action.*;
 
 public class MinecraftRL extends Module {
 

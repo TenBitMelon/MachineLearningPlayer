@@ -4,12 +4,13 @@ import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.MachineLearningPlayer;
 import com.tenbitmelon.machinelearningplayer.debugger.Debugger;
 import com.tenbitmelon.machinelearningplayer.debugger.LeakLogger;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.ControlsWindow;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.BooleanControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.ButtonControl;
-import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.CounterControl;
 import com.tenbitmelon.machinelearningplayer.debugger.ui.controls.VariableControl;
-import com.tenbitmelon.machinelearningplayer.environment.*;
+import com.tenbitmelon.machinelearningplayer.environment.Action;
+import com.tenbitmelon.machinelearningplayer.environment.Observation;
+import com.tenbitmelon.machinelearningplayer.environment.ServerObservation;
+import com.tenbitmelon.machinelearningplayer.environment.SyncedVectorEnvironment;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bytedeco.javacpp.Pointer;
@@ -22,7 +23,6 @@ import org.bytedeco.pytorch.global.torch_cuda;
 
 import javax.annotation.Nullable;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
