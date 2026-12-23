@@ -8,6 +8,7 @@ import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Consumer;
 
 public final class EvaluationCatalog {
     private final Path root;
@@ -79,5 +80,10 @@ public final class EvaluationCatalog {
     public ExperimentConfig config(String id) {
         String file = experiment(id).resolve("args.yaml").toString();
         return ExperimentConfig.fromFile(file);
+    }
+
+    public ExperimentConfig config(String id, Consumer<String> warning) {
+        String file = experiment(id).resolve("args.yaml").toString();
+        return ExperimentConfig.fromFile(file, warning);
     }
 }

@@ -174,6 +174,8 @@ public class Agent extends ServerPlayer {
         addDisplayLine("Invulnerability", formatFloatArray(observation.invulnerability()));
         addDisplayLine("Velocity Vec", formatFloatArray(observation.velocityVec()));
         addDisplayLine("Attack Cooldown", formatFloatArray(observation.attackCooldown()));
+        addDisplayLine("Shield Cooldown", formatFloatArray(observation.shieldCooldown()));
+        addDisplayLine("Opponent Shield Using", formatFloatArray(observation.opponentShieldUsing()));
         addDisplayLine("Use Duration", formatFloatArray(observation.useDuration()));
         addDisplayLine("Health", this.getHealth() + "/" + this.getMaxHealth());
         // addDisplayLine("Opp Vec", formatFloatArray(observation.opponentDirectionVec()));

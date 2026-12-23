@@ -113,7 +113,8 @@ public final class EvaluationManager {
         if (loaded.containsKey(alias)) throw new IllegalArgumentException("Alias already loaded. Unload it first.");
 
         Path path = catalog.checkpoint(experiment, checkpoint);
-        ExperimentConfig config = catalog.config(experiment);
+        ExperimentConfig config = catalog.config(experiment,
+            warning -> Bukkit.broadcast(Component.text(warning, NamedTextColor.YELLOW)));
         config.startingCheckpoint = checkpoint;
         MinecraftRL model = new MinecraftRL(config, device, false);
 

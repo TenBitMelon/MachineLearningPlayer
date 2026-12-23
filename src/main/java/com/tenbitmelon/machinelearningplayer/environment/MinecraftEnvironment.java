@@ -226,24 +226,34 @@ public class MinecraftEnvironment implements Listener {
                 int worldX = startX + offsetX;
                 int worldZ = startZ + offsetZ;
 
-                double areaA;
-                double areaB;
+                int baseY;
+
                 if (offsetX + offsetZ >= 16) {
                     // BDC side
-                    areaA = 16.0 * (16 - offsetX) / 2.0; // BPD
-                    areaB = 16.0 * (16 - offsetZ) / 2.0; // PCD
+                    double areaBPD = 16.0 * (16 - offsetX) / 2.0;
+                    double areaPCD = 16.0 * (16 - offsetZ) / 2.0;
+                    double areaBCP = area - areaBPD - areaPCD;
+
+                    double barycentricB = areaPCD / area;
+                    double barycentricD = areaBCP / area;
+                    double barycentricC = areaBPD / area;
+
+                    double heightAtP = barycentricB * heightB + barycentricD * heightD + barycentricC * heightC;
+                    baseY = (int) heightAtP;
                 } else {
                     // ABC side
-                    areaA = offsetZ * 16.0 / 2.0;
-                    areaB = offsetX * 16.0 / 2.0;
-                }
-                double areaC = area - areaA - areaB; // BCP
+                    double areaAPB = offsetZ * 16.0 / 2.0;
+                    double areaACP = offsetX * 16.0 / 2.0;
+                    double areaPCB = area - areaAPB - areaACP;
 
-                double barycentricA = areaC / area;
-                double barycentricB = areaB / area;
-                double barycentricC = areaA / area;
-                double heightAtP = barycentricA * heightA + barycentricB * heightB + barycentricC * heightC;
-                int baseY = (int) heightAtP;
+                    double barycentricA = areaPCB / area;
+                    double barycentricB = areaACP / area;
+                    double barycentricC = areaAPB / area;
+
+
+                    double heightAtP = barycentricA * heightA + barycentricB * heightB + barycentricC * heightC;
+                    baseY = (int) heightAtP;
+                }
 
                 int prevHeight = heightMap[(xChunkOffset - 1) * 16 + offsetX][(zChunkOffset - 1) * 16 + offsetZ];
                 heightMap[(xChunkOffset - 1) * 16 + offsetX][(zChunkOffset - 1) * 16 + offsetZ] = baseY;
@@ -355,6 +365,9 @@ public class MinecraftEnvironment implements Listener {
         // Attack cooldown
         float attackStrengthTicker = agent.getAttackStrengthScale(0.0f); // not actually attack cooldown, but it's the damage scaling that I assume is 0-1
 
+        // Offhand shield's disable cooldown.
+        float shieldCooldown = agent.getCooldowns().getCooldownPercent(agent.getOffhandItem(), 0.0f);
+
         // Use duration
         float useDuration = normalizedUseDuration(agent);
 
@@ -393,6 +406,7 @@ public class MinecraftEnvironment implements Listener {
             myHealth,
             myInvulnerability,
             attackStrengthTicker,
+            shieldCooldown,
             useDuration,
             agentVelocity,
             opponentDirectionLocalSpace,
@@ -441,8 +455,8 @@ public class MinecraftEnvironment implements Listener {
         double yawDeviation = 180.0;
 
         if (CURRENT_MODE == MachineLearningPlayer.Mode.TRAINING) {
-            minRadius = Curriculum.interpolate(TrainingManager.iteration, 0, 3000, 1.0, 6.0);
-            maxRadius = Curriculum.interpolate(TrainingManager.iteration, 0, 3000, 3.0, 14.0);
+            minRadius = Curriculum.interpolate(TrainingManager.iteration, 0, 3000, 0.0, 6.0);
+            maxRadius = Curriculum.interpolate(TrainingManager.iteration, 0, 3000, 2.0, 14.0);
 
             yawDeviation = Curriculum.interpolate(TrainingManager.iteration, 0, 1000, 20.0, 180.0);
 
@@ -601,8 +615,8 @@ public class MinecraftEnvironment implements Listener {
             reward += rewards.arrowFired;
         }
 
-        float proximityCurriculumFade = args.proximityFactor(TrainingManager.iteration);
-        reward += rewards.distanceReward(distanceTo, lastSlotSelected) * proximityCurriculumFade;
+        float proximityCurriculumFade = (float) Curriculum.interpolate(TrainingManager.iteration, 0, 250, 1.0, 0.0);
+        reward += rewards.proximity * distanceTo * proximityCurriculumFade;
         reward += rewards.deltaDistance * deltaDistance * proximityCurriculumFade;
 
         // Reward blocking damage with the shield
@@ -767,25 +781,9 @@ public class MinecraftEnvironment implements Listener {
         float draw,
         float proximity,
         float deltaDistance,
-        float swordMinDistance,
-        float swordMaxDistance,
-        float bowMinDistance,
-        float bowMaxDistance,
-        float closePenaltyScale,
-        float proximityFadeIterations,
-        float proximityFloor,
         float remainingHealthBonus
     ) {
         private static final RewardValues DEFAULTS = new RewardValues();
-
-        public RewardValues {
-            if (!(0 <= swordMinDistance && swordMinDistance <= swordMaxDistance
-                && 0 <= bowMinDistance && bowMinDistance <= bowMaxDistance
-                && closePenaltyScale >= 0 && proximityFadeIterations > 0
-                && proximityFloor >= 0 && proximityFloor <= 1)) {
-                throw new IllegalArgumentException("Invalid distance band or proximity schedule");
-            }
-        }
 
         public RewardValues() {
             this(
@@ -801,14 +799,7 @@ public class MinecraftEnvironment implements Listener {
                 -5.0f,
                 6.0f,
                 -1.0f,
-                0.0f,
-                0.0f,
-                1.5f,
-                3.0f,
-                8.0f,
-                12.0f,
-                0.5f,
-                1000.0f,
+                -0.02f,
                 0.0f,
                 2.0f
             );
@@ -830,13 +821,6 @@ public class MinecraftEnvironment implements Listener {
                 value(map, "draw", DEFAULTS.draw),
                 value(map, "proximity", DEFAULTS.proximity),
                 value(map, "deltaDistance", value(map, "delta_distance", DEFAULTS.deltaDistance)),
-                value(map, "swordMinDistance", DEFAULTS.swordMinDistance),
-                value(map, "swordMaxDistance", DEFAULTS.swordMaxDistance),
-                value(map, "bowMinDistance", DEFAULTS.bowMinDistance),
-                value(map, "bowMaxDistance", DEFAULTS.bowMaxDistance),
-                value(map, "closePenaltyScale", DEFAULTS.closePenaltyScale),
-                value(map, "proximityFadeIterations", DEFAULTS.proximityFadeIterations),
-                value(map, "proximityFloor", DEFAULTS.proximityFloor),
                 value(map, "remainingHealthBonus", DEFAULTS.remainingHealthBonus)
             );
         }
@@ -859,16 +843,6 @@ public class MinecraftEnvironment implements Listener {
             }
         }
 
-        public float distanceReward(float distance, int slot) {
-            float min = slot == 1 ? bowMinDistance : swordMinDistance;
-            float max = slot == 1 ? bowMaxDistance : swordMaxDistance;
-            return proximity * (closePenaltyScale * Math.max(0, min - distance) + Math.max(0, distance - max));
-        }
-
-        public float proximityFade(int iteration) {
-            return (float) Curriculum.interpolate(iteration, 0, proximityFadeIterations, 1, proximityFloor);
-        }
-
         public Map<String, Float> toMap() {
             Map<String, Float> values = new LinkedHashMap<>();
             values.put("timePenalty", timePenalty);
@@ -885,13 +859,6 @@ public class MinecraftEnvironment implements Listener {
             values.put("draw", draw);
             values.put("proximity", proximity);
             values.put("deltaDistance", deltaDistance);
-            values.put("swordMinDistance", swordMinDistance);
-            values.put("swordMaxDistance", swordMaxDistance);
-            values.put("bowMinDistance", bowMinDistance);
-            values.put("bowMaxDistance", bowMaxDistance);
-            values.put("closePenaltyScale", closePenaltyScale);
-            values.put("proximityFadeIterations", proximityFadeIterations);
-            values.put("proximityFloor", proximityFloor);
             values.put("remainingHealthBonus", remainingHealthBonus);
             return values;
         }

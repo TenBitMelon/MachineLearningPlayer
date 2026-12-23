@@ -10,6 +10,8 @@ import org.yaml.snakeyaml.constructor.Constructor;
 import org.yaml.snakeyaml.nodes.MappingNode;
 import org.yaml.snakeyaml.nodes.Node;
 import org.yaml.snakeyaml.nodes.NodeId;
+import org.yaml.snakeyaml.nodes.ScalarNode;
+import org.yaml.snakeyaml.nodes.SequenceNode;
 import org.yaml.snakeyaml.nodes.Tag;
 import org.yaml.snakeyaml.representer.Representer;
 
@@ -18,6 +20,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.Consumer;
+import java.util.logging.Logger;
 
 public class ExperimentConfig {
 
@@ -138,6 +142,10 @@ public class ExperimentConfig {
     public ExperimentConfig() {}
 
     public static ExperimentConfig fromFile(String filePath) {
+        return fromFile(filePath, warning -> Logger.getLogger(ExperimentConfig.class.getName()).warning(warning));
+    }
+
+    public static ExperimentConfig fromFile(String filePath, Consumer<String> warning) {
         if (filePath == null || filePath.isEmpty()) {
             throw new IllegalArgumentException("File path cannot be null or empty");
         }
@@ -150,6 +158,25 @@ public class ExperimentConfig {
                     yamlClassConstructors.put(NodeId.mapping, new ConstructMapping() {
                         @Override
                         public Object construct(Node node) {
+                            if (ExperimentConfig.class.equals(node.getType())) {
+                                for (var entry : ((MappingNode) node).getValue()) {
+                                    if (entry.getKeyNode() instanceof ScalarNode key
+                                        && "featureFlags".equals(key.getValue())
+                                        && entry.getValueNode() instanceof SequenceNode flags) {
+                                        flags.getValue().removeIf(flag -> {
+                                            if (!(flag instanceof ScalarNode scalar)) return false;
+                                            try {
+                                                FeatureFlag.valueOf(scalar.getValue());
+                                                return false;
+                                            } catch (IllegalArgumentException e) {
+                                                warning.accept("Warning: ignoring unknown feature flag '"
+                                                    + scalar.getValue() + "' in " + filePath + "; continuing loading.");
+                                                return true;
+                                            }
+                                        });
+                                    }
+                                }
+                            }
                             if (RewardValues.class.equals(node.getType())) {
                                 Map<Object, Object> map = constructMapping((MappingNode) node);
                                 return new RewardValues(map);
@@ -273,10 +300,6 @@ public class ExperimentConfig {
             '}';
     }
 
-    public float proximityFactor(int iteration) {
-        return featureFlags.contains(FeatureFlag.PROXIMITY_CURRICULUM) ? rewards.proximityFade(iteration) : 1f;
-    }
-
     public enum FeatureFlag {
         LAYER_NORM,
         LEAK_PROBE,
@@ -284,6 +307,5 @@ public class ExperimentConfig {
         MINIMAL_LOGGING,
         SKIP_PHYSICAL_BYTES,
         DEBUG_REPEATABILITY_TEST,
-        PROXIMITY_CURRICULUM,
     }
 }

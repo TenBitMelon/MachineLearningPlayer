@@ -31,6 +31,7 @@ public class MinecraftRL extends Module {
     private static final int SO_HIDDEN_SIZE = 32;
     final ExperimentConfig args;
     final SequentialImpl network;
+    final LinearImpl networkInputLinear;
     final SequentialImpl soNetwork;
     final LSTMImpl lstm;
     final SequentialImpl localHeightmapConv;
@@ -100,6 +101,7 @@ public class MinecraftRL extends Module {
         long observationSize = Observation.OBSERVATION_SPACE_SIZE - Observation.SIZE_LOCAL_HEIGHT_MAP + observationHeightSizeOut; // 16 is the output size of the local heightmap conv layers
 
         LinearImpl networkLinear1 = createLinearLayer(observationSize, 64, device, initializeWeights);
+        this.networkInputLinear = networkLinear1;
         TanhImpl networkTanh1 = new TanhImpl();
         LinearImpl networkLinear2 = createLinearLayer(64, 64, device, initializeWeights);
         TanhImpl networkTanh2 = new TanhImpl();
@@ -197,6 +199,12 @@ public class MinecraftRL extends Module {
         this.actorCategoricalSize = this.actor3CategorySize + this.actor2CategorySize;
 
         LinearImpl actorCategorical = createLinearLayer(lstmSize, actorCategoricalSize, 0.01f, device, initializeWeights);
+        if (initializeWeights) {
+            try (NoGradGuard guard = new NoGradGuard()) {
+                Tensor categoricalBias = actorCategorical.bias();
+                categoricalBias.select(0, actor3CategorySize + 1).fill_(new Scalar(-2.2f));
+            }
+        }
         register_module("actor_outputs", actorCategorical);
         this.actorCategorical = actorCategorical;
 
@@ -343,6 +351,25 @@ public class MinecraftRL extends Module {
         Tensor heightFeatures = this.localHeightmapConv.forward(localHeightMapReshaped); // size (B, 16)
 
         Tensor remainingObs = observationTensor.narrow(1, 0, Observation.OFFSET_LOCAL_HEIGHT_MAP); // (B, OBSERVATION_SPACE_SIZE) -> (B, OBSERVATION_SPACE_SIZE - 49)
+
+        // TODO: Remove this. its a patch to make the older runs work in eval
+        // checkpoints without shield cooldown and opponent shield observations.
+        try (Tensor inputWeight = networkInputLinear.weight()) {
+            if (serverObservationTensor == null && inputWeight.size(1) == 50 && remainingObs.size(1) + 16 == 52) {
+                try (Tensor beforeCooldown = remainingObs.narrow(1, 0, Observation.OFFSET_SHIELD_COOLDOWN);
+                     Tensor betweenShieldFeatures = remainingObs.narrow(1, Observation.OFFSET_SHIELD_COOLDOWN + 1,
+                         Observation.OFFSET_OPPONENT_SHIELD_USING - Observation.OFFSET_SHIELD_COOLDOWN - 1);
+                     Tensor afterShieldUsing = remainingObs.narrow(1, Observation.OFFSET_OPPONENT_SHIELD_USING + 1,
+                         Observation.OFFSET_LOCAL_HEIGHT_MAP - Observation.OFFSET_OPPONENT_SHIELD_USING - 1);
+                     TensorVector legacyFeatures = new TensorVector(beforeCooldown, betweenShieldFeatures, afterShieldUsing)) {
+                    Tensor legacyObs = torch.cat(legacyFeatures, 1);
+
+                    remainingObs.close();
+                    remainingObs = legacyObs;
+                }
+            }
+        }
+
         TensorVector combinedObsTensors = new TensorVector(remainingObs, heightFeatures);
         Tensor combinedObs = torch.cat(combinedObsTensors, 1); // (B, OBSERVATION_SPACE_SIZE - 49) + (B, 16) -> (B, OBSERVATION_SPACE_SIZE - 49 + 16)
         combinedObsTensors.close();
@@ -370,7 +397,10 @@ public class MinecraftRL extends Module {
             LSTMState input = done == null
                 ? lstmState
                 : lstmState.masked(torch.ones_like(done).sub_(done));
-            T_TensorT_TensorTensor_T_T output = lstm.forward(hidden, input.lstmState);
+            T_TensorT_TensorTensor_T_T output;
+            try (T_TensorTensor_T forwardState = new T_TensorTensor_T(input.hiddenState(), input.cellState())) {
+                output = lstm.forward(hidden, forwardState);
+            }
 
             Tensor features = output.get0().flatten(0, 1);
             T_TensorTensor_T next = output.get1();

@@ -11,6 +11,7 @@ public class Observation {
     public static final int SIZE_SNEAKING = 1;
     public static final int SIZE_ON_GROUND = 1;
     public static final int SIZE_ATTACK_COOLDOWN = 1;
+    public static final int SIZE_SHIELD_COOLDOWN = 1;
     public static final int SIZE_USE_DURATION = 1;
     public static final int SIZE_HEALTH = 1;
     public static final int SIZE_INVULNERABILITY = 1;
@@ -33,7 +34,8 @@ public class Observation {
     public static final int OFFSET_SNEAKING = OFFSET_SPRINTING + SIZE_SPRINTING;
     public static final int OFFSET_ON_GROUND = OFFSET_SNEAKING + SIZE_SNEAKING;
     public static final int OFFSET_ATTACK_COOLDOWN = OFFSET_ON_GROUND + SIZE_ON_GROUND;
-    public static final int OFFSET_USE_DURATION = OFFSET_ATTACK_COOLDOWN + SIZE_ATTACK_COOLDOWN;
+    public static final int OFFSET_SHIELD_COOLDOWN = OFFSET_ATTACK_COOLDOWN + SIZE_ATTACK_COOLDOWN;
+    public static final int OFFSET_USE_DURATION = OFFSET_SHIELD_COOLDOWN + SIZE_SHIELD_COOLDOWN;
     public static final int OFFSET_HEALTH = OFFSET_USE_DURATION + SIZE_USE_DURATION;
     public static final int OFFSET_INVULNERABILITY = OFFSET_HEALTH + SIZE_HEALTH;
     public static final int OFFSET_VELOCITY_VEC = OFFSET_INVULNERABILITY + SIZE_INVULNERABILITY;
@@ -56,7 +58,7 @@ public class Observation {
 
     public Observation(
         float pitch, boolean sprinting, boolean sneaking, boolean onGround, float health, float invulnerability,
-        float attackCooldown, float useDuration,
+        float attackCooldown, float shieldCooldown, float useDuration,
         Vec3 velocity, Vec3 opponentDirectionVec, float opponentDistance, Vec3 opponentVelocityVec, Vec3 opponentLookDirectionVec,
         float opponentSlot, boolean opponentSprinting, boolean opponentSneaking, boolean opponentOnGround, float opponentInvulnerability,
         boolean opponentShieldUsing,
@@ -68,6 +70,7 @@ public class Observation {
         data[OFFSET_SNEAKING] = sneaking ? 1.0f : 0.0f;
         data[OFFSET_ON_GROUND] = onGround ? 1.0f : 0.0f;
         data[OFFSET_ATTACK_COOLDOWN] = attackCooldown;
+        data[OFFSET_SHIELD_COOLDOWN] = shieldCooldown;
         data[OFFSET_USE_DURATION] = useDuration;
         data[OFFSET_HEALTH] = health;
         data[OFFSET_INVULNERABILITY] = invulnerability;
@@ -165,6 +168,13 @@ public class Observation {
      */
     public float[] attackCooldown() {
         return Arrays.copyOfRange(data, OFFSET_ATTACK_COOLDOWN, OFFSET_ATTACK_COOLDOWN + SIZE_ATTACK_COOLDOWN); // (OBSERVATION_SPACE_SIZE,) -> (1,)
+    }
+
+    /**
+     * Remaining shield cooldown fraction: 0 when ready, 1 when just disabled.
+     */
+    public float[] shieldCooldown() {
+        return Arrays.copyOfRange(data, OFFSET_SHIELD_COOLDOWN, OFFSET_SHIELD_COOLDOWN + SIZE_SHIELD_COOLDOWN);
     }
 
     /**

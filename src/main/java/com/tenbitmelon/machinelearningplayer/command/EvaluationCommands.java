@@ -198,7 +198,7 @@ public final class EvaluationCommands {
     static int runListing(CommandContext<CommandSourceStack> ctx, int amount) {
         List<String> ids;
         try {
-            ids = EvaluationManager.catalog.newestExperiments(amount);
+            ids = EvaluationManager.catalog.newestExperiments(Integer.MAX_VALUE);
         } catch (IOException e) {
             return 0;
         }
@@ -216,6 +216,7 @@ public final class EvaluationCommands {
 
         Set<String> used = EvaluationManager.loadedAliases();
 
+        int count = 0;
         for (String id : ids) {
             TextComponent.Builder line = Component.text().append(Component.text(id + "  ", NamedTextColor.YELLOW));
 
@@ -227,7 +228,7 @@ public final class EvaluationCommands {
                 continue;
             }
 
-            // if (checkpoints.isEmpty()) line.append(Component.text("No checkpoints", NamedTextColor.GRAY));
+            if (checkpoints.isEmpty()) continue;
 
             for (int checkpoint : checkpoints) {
                 String base = id + "-" + checkpoint;
@@ -242,6 +243,8 @@ public final class EvaluationCommands {
                     .appendSpace();
             }
             sender.sendMessage(line.build());
+            count++;
+            if (count >= amount) break;
         }
 
         return Command.SINGLE_SUCCESS;

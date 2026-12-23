@@ -2,19 +2,11 @@ package com.tenbitmelon.machinelearningplayer.environment;
 
 import com.tenbitmelon.machinelearningplayer.ExperimentConfig;
 import com.tenbitmelon.machinelearningplayer.models.LoggedStatistics;
-import com.tenbitmelon.machinelearningplayer.models.MinecraftRL;
 import com.tenbitmelon.machinelearningplayer.models.VectorResetResult;
 import com.tenbitmelon.machinelearningplayer.models.VectorStepResult;
-import org.bytedeco.pytorch.Device;
-import org.bytedeco.pytorch.NoGradGuard;
-import org.bytedeco.pytorch.Tensor;
-import org.bytedeco.pytorch.global.torch;
 
 import java.util.Arrays;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.stream.IntStream;
-
-import static com.tenbitmelon.machinelearningplayer.models.TrainingManager.zerosLikeNumEnvs;
 
 public class SyncedVectorEnvironment {
 
@@ -72,7 +64,7 @@ public class SyncedVectorEnvironment {
         }
     }
 
-    public VectorStepResult postTickStep(MinecraftRL model, MinecraftRL.LSTMState nextLstmState, Device device, int[] learnerMask) {
+    public VectorStepResult postTickStep(int[] learnerMask) {
         Observation[] observations = new Observation[numEnvs];
         ServerObservation[] serverObservations = new ServerObservation[numEnvs];
         float[] rewards = new float[numEnvs];
@@ -108,40 +100,7 @@ public class SyncedVectorEnvironment {
             serverObservations[i + 1] = oppositeStepResult.serverObservation();
         }
 
-        Tensor nextValuePreReset = null;
-        if (anyTruncated) {
-
-            long[] pickedIndices = IntStream.range(0, numEnvs)
-                .filter(i -> truncated[i])
-                .asLongStream()
-                .toArray();
-
-            Observation[] pickedObservations = Arrays.stream(pickedIndices)
-                .mapToObj(i -> observations[(int) i])
-                .toArray(Observation[]::new);
-
-            ServerObservation[] pickedServerObservations = Arrays.stream(pickedIndices)
-                .mapToObj(i -> serverObservations[(int) i])
-                .toArray(ServerObservation[]::new);
-
-            if (pickedObservations.length > 0) {
-                NoGradGuard noGrad = new NoGradGuard();
-                Tensor indices = torch.tensor(pickedIndices)
-                    .to(device, torch.ScalarType.Long);
-
-                Tensor observationTensor = VectorStepResult.createObservationTensor(pickedObservations).to(device, torch.ScalarType.Float);
-                Tensor serverObservationTensor = VectorStepResult.createServerObservationTensor(pickedServerObservations).to(device, torch.ScalarType.Float);
-                MinecraftRL.LSTMState pickedLSTMState = nextLstmState.reshapeForPickedEnvs(truncated);
-                Tensor zerosLikePicked = zerosLikeNumEnvs.narrow(0, 0, pickedObservations.length);
-
-                Tensor nextValuePreResetA = model.getValue(observationTensor, serverObservationTensor, pickedLSTMState, zerosLikePicked);
-                nextValuePreReset = zerosLikeNumEnvs.index_copy(0, indices, nextValuePreResetA.reshape(-1)); // (numEnvs,1) -> (numEnvs,)
-                nextValuePreResetA.close();
-
-                noGrad.close();
-            }
-        }
-
+        VectorResetResult beforeReset = anyTruncated ? new VectorResetResult(observations.clone(), serverObservations.clone()) : null;
 
         for (int i = 0; i < numEnvs; i += 2) {
             if (terminated[i] || truncated[i]) {
@@ -160,7 +119,7 @@ public class SyncedVectorEnvironment {
             terminated,
             truncated,
             stats,
-            nextValuePreReset,
+            beforeReset,
             outcomes
         );
     }

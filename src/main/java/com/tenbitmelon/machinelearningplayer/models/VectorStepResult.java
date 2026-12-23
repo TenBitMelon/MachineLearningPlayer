@@ -11,7 +11,7 @@ import javax.annotation.Nullable;
 public record VectorStepResult(Observation[] observations, ServerObservation[] serverObservations, float[] rewards,
                                boolean[] terminated,
                                boolean[] truncated, LoggedStatistics stats,
-                               @Nullable Tensor nextValuePreReset, StepResult.Outcome[] outcomes) {
+                               @Nullable VectorResetResult beforeReset, StepResult.Outcome[] outcomes) {
 
     public static Tensor createObservationTensor(Observation[] observations) {
         float[] obsData = new float[observations.length * Observation.OBSERVATION_SPACE_SIZE];
@@ -37,23 +37,6 @@ public record VectorStepResult(Observation[] observations, ServerObservation[] s
         return reshape;
     }
 
-    public int[] logicalOrTerminationsAndTruncations() {
-        // stepResult.terminated() || stepResult.truncated();
-        int[] ors = new int[terminated.length];
-        for (int i = 0; i < terminated.length; i++) {
-            ors[i] = terminated[i] || truncated[i] ? 1 : 0;
-        }
-        return ors;
-    }
-
-    public Tensor observationsTensor() {
-        return VectorStepResult.createObservationTensor(observations);
-    }
-
-    public Tensor serverObservationsTensor() {
-        return VectorStepResult.createServerObservationTensor(serverObservations);
-    }
-
     public int numTruncations() {
         int count = 0;
         for (boolean truncated : truncated) {
@@ -72,21 +55,5 @@ public record VectorStepResult(Observation[] observations, ServerObservation[] s
             }
         }
         return count;
-    }
-
-    public int[] terminatedInt() {
-        int[] terminatedInt = new int[terminated.length];
-        for (int i = 0; i < terminated.length; i++) {
-            terminatedInt[i] = terminated[i] ? 1 : 0;
-        }
-        return terminatedInt;
-    }
-
-    public int[] truncatedInt() {
-        int[] truncatedInt = new int[truncated.length];
-        for (int i = 0; i < truncated.length; i++) {
-            truncatedInt[i] = truncated[i] ? 1 : 0;
-        }
-        return truncatedInt;
     }
 }

@@ -76,10 +76,7 @@ public class TrainingManager {
     private static Scalar SCALAR_ENT_COEF = new Scalar(0.01f);
     private static Scalar SCALAR_VF_COEF = new Scalar(0.5f);
     private static boolean scalarsInitialized = false;
-    /** Shape: [numEnvs, Observation.OBSERVATION_SPACE_SIZE] */
-    private static Tensor nextObs;
-    /** Shape: [numEnvs, ServerObservation.SERVER_OBSERVATION_SPACE_SIZE] */
-    private static Tensor nextServerObs;
+    private static RolloutUpload upload;
     /** Shape: [numSteps, numEnvs, Observation.OBSERVATION_SPACE_SIZE] */
     private static Tensor observations;
     /** Shape: [numSteps, numEnvs, ServerObservation.SERVER_OBSERVATION_SPACE_SIZE] */
@@ -101,14 +98,8 @@ public class TrainingManager {
     /** Shape: [numSteps, numEnvs] */
     private static Tensor values;
     /** Shape: [numEnvs] */
-    private static Tensor nextTermination;
-    /** Shape: [numEnvs] */
-    private static Tensor nextTruncation;
-    /** Shape: [numEnvs] */
     @Nullable
     private static Tensor nextValuePreReset;
-    /** Shape: [numEnvs] */
-    private static Tensor nextDone;
     /** Shape: [numSteps, numEnvs] */
     private static Tensor advantages;
     /** Shape: [numSteps, numEnvs, Action.ACTION_SPACE_SIZE] */
@@ -139,7 +130,6 @@ public class TrainingManager {
         // TODO: torch.cuda.amp.autocast for mixed precision training
         // TODO: gradient scaling
 
-        // TODO: Use pinned memory for a lot of this
         args.save();
 
         initScalars(args);
@@ -174,6 +164,7 @@ public class TrainingManager {
         truncations = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
         values = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
 
+        upload = new RolloutUpload(args, device);
         learnerMasks = new int[args.numSteps * args.numEnvs];
         observationViews = createStepViews(observations);
         serverObservationViews = createStepViews(serverObservations);
@@ -192,13 +183,10 @@ public class TrainingManager {
             actionEntropyViews = createStepViews(actionEntropies);
         }
 
-        nextTermination = torch.zeros(new long[]{args.numEnvs}, deviceTensorOptions);
-        nextTruncation = torch.zeros(new long[]{args.numEnvs}, deviceTensorOptions);
         nextLstmState = new MinecraftRL.LSTMState(
             torch.zeros(new long[]{model.getLSTMLayers(), args.numEnvs, model.getLSTMHiddenSize()}, deviceTensorOptions),
             torch.zeros(new long[]{model.getLSTMLayers(), args.numEnvs, model.getLSTMHiddenSize()}, deviceTensorOptions));
         nextValuePreReset = torch.zeros(new long[]{args.numEnvs}, deviceTensorOptions);
-        nextDone = torch.zeros(new long[]{args.numEnvs}, deviceTensorOptions);
 
         // Allocate some stuff ahead of time
         advantages = torch.zeros(new long[]{args.numSteps, args.numEnvs}, deviceTensorOptions);
@@ -273,26 +261,11 @@ public class TrainingManager {
             leakLogger.close();
         if (trainingLogger != null)
             trainingLogger.close();
-        if (nextDone != null) {
-            nextDone.close();
-            nextDone = null;
+        if (upload != null) {
+            upload.close();
+            upload = null;
         }
-        if (nextObs != null) {
-            nextObs.close();
-            nextObs = null;
-        }
-        if (nextServerObs != null) {
-            nextServerObs.close();
-            nextServerObs = null;
-        }
-        if (nextTermination != null) {
-            nextTermination.close();
-            nextTermination = null;
-        }
-        if (nextTruncation != null) {
-            nextTruncation.close();
-            nextTruncation = null;
-        }
+        resetResult = null;
         if (nextValuePreReset != null) {
             nextValuePreReset.close();
             nextValuePreReset = null;
@@ -369,12 +342,7 @@ public class TrainingManager {
             for (int pair = 0; pair < args.numEnvs / 2; pair++) {
                 historicalOpponents.resetPair(pair);
             }
-            Tensor tensor = resetResult.observationsTensor();
-            nextObs = tensor.to(device, torch.ScalarType.Float);
-            tensor.close();
-            Tensor soTensor = resetResult.serverObservationsTensor();
-            nextServerObs = soTensor.to(device, torch.ScalarType.Float);
-            soTensor.close();
+            upload.reset(resetResult);
         }
 
         if (sprint) {
@@ -447,7 +415,6 @@ public class TrainingManager {
         }
 
         leakLogger.iterStart(iteration);
-        logMap.put("curriculum_distance_factor", args.proximityFactor(iteration));
 
         episodes.reset();
         accumulatedStatistics = new LoggedStatistics();
@@ -492,15 +459,11 @@ public class TrainingManager {
 
         // globalStep += args.numEnvs;
 
-        try (Tensor detached = nextObs.detach()) {
-            observationViews[step].copy_(detached);
-        }
-        try (Tensor detached = nextServerObs.detach()) {
-            serverObservationViews[step].copy_(detached);
-        }
-        terminationViews[step].copy_(nextTermination);
-        truncationViews[step].copy_(nextTruncation);
-        doneViews[step].copy_(nextDone);
+        observationViews[step].copy_(upload.observations);
+        serverObservationViews[step].copy_(upload.serverObservations);
+        terminationViews[step].copy_(upload.terminated);
+        truncationViews[step].copy_(upload.truncated);
+        doneViews[step].copy_(upload.done);
         if (nextValuePreReset != null) valuePreResetViews[step].copy_(nextValuePreReset);
 
         /*
@@ -517,10 +480,10 @@ public class TrainingManager {
         Tensor rotationStdStep = rotationStdViews == null ? null : rotationStdViews[step];
         Tensor actionEntropyStep = actionEntropyViews == null ? null : actionEntropyViews[step];
         MinecraftRL.ActionAndValue actionResult;
-        try (Tensor keep = onesLikeNumEnvs.sub(nextDone);
+        try (Tensor keep = onesLikeNumEnvs.sub(upload.done);
              MinecraftRL.LSTMState masked = nextLstmState.masked(keep)) {
-            actionResult = model.rolloutStep(nextObs, nextServerObs, masked, rotationStdStep, actionEntropyStep);
-            historicalOpponents.apply(nextObs, masked, actionResult);
+            actionResult = model.rolloutStep(upload.observations, upload.serverObservations, masked, rotationStdStep, actionEntropyStep);
+            historicalOpponents.apply(upload.observations, masked, actionResult);
         }
         learnerMask = historicalOpponents.learnerMask();
         System.arraycopy(
@@ -570,20 +533,14 @@ public class TrainingManager {
 
     public static void runPostTickStep() {
         if (!needsPostTickStep) {
-            LOGGER.warn("runPostTickStep called without a preTickStep. Skipping step.");
+            // LOGGER.warn("runPostTickStep called without a preTickStep. Skipping step.");
             return;
         }
         needsPostTickStep = false;
 
         PointerScope scope = new PointerScope();
 
-        /*
-        next_obs, reward, terminations, truncations, infos = envs.step(action.cpu().numpy())
-        next_done = np.logical_or(terminations, truncations)
-        rewards[step] = torch.tensor(reward).to(device).view(-1)
-        next_obs, next_done = torch.Tensor(next_obs).to(device), torch.Tensor(next_done).to(device)
-         */
-        VectorStepResult stepResult = environment.postTickStep(model, nextLstmState, device, learnerMask);
+        VectorStepResult stepResult = environment.postTickStep(learnerMask);
         for (int i = 0; i < args.numEnvs; i += 2) {
             if (stepResult.terminated()[i] || stepResult.truncated()[i]) {
                 episodes.record(learnerMask[i] == 0 || learnerMask[i + 1] == 0, stepResult.terminated()[i]);
@@ -591,27 +548,13 @@ public class TrainingManager {
             }
         }
 
-        try (Tensor rawObs = stepResult.observationsTensor()) {
-            nextObs.copy_(rawObs);
-        }
-        try (Tensor rawServerObs = stepResult.serverObservationsTensor()) {
-            nextServerObs.copy_(rawServerObs);
-        }
-
-        TensorOptions tensorOptions = new TensorOptions().device(new DeviceOptional(device)).dtype(new ScalarTypeOptional(torch.ScalarType.Float));
-
-        nextTermination.copy_(torch.tensor(stepResult.terminatedInt(), tensorOptions));
-        nextTruncation.copy_(torch.tensor(stepResult.truncatedInt(), tensorOptions));
-        nextDone.copy_(torch.tensor(stepResult.logicalOrTerminationsAndTruncations(), tensorOptions));
-
-        Tensor stepRewards = torch.tensor(stepResult.rewards(), tensorOptions); // (numEnvs,)
+        upload.step(stepResult);
         try (Tensor rewardSlice = rewards.get(step)) {
-            rewardSlice.copy_(stepRewards);
+            rewardSlice.copy_(upload.rewards);
         }
-        stepRewards.close();
 
         if (nextValuePreReset != null) nextValuePreReset.close();
-        nextValuePreReset = stepResult.nextValuePreReset();
+        nextValuePreReset = upload.bootstrap(model, nextLstmState, zerosLikeNumEnvs);
         if (nextValuePreReset != null) nextValuePreReset.retainReference();
 
         accumulatedStatistics.add(stepResult.stats());
@@ -639,7 +582,7 @@ public class TrainingManager {
         advantages = torch.zeros_like(rewards).to(device)
          */
 
-        Tensor nextValueRaw = model.getValue(nextObs, nextServerObs, nextLstmState, nextDone);
+        Tensor nextValueRaw = model.getValue(upload.observations, upload.serverObservations, nextLstmState, upload.done);
         Tensor nextValue = nextValueRaw.reshape(-1); // (numEnvs, 1) -> (numEnvs,)
         nextValueRaw.close();
         advantages.zero_();
@@ -669,8 +612,8 @@ public class TrainingManager {
             Tensor valueTrunc;
             Tensor valueNormal;
             if (t == args.numSteps - 1) {
-                terminated = nextTermination;
-                truncated = nextTruncation;
+                terminated = upload.terminated;
+                truncated = upload.truncated;
                 valueTrunc = nextValuePreReset == null ? zerosLikeNumEnvs : nextValuePreReset;
                 valueNormal = nextValue;
             } else {
